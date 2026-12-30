@@ -26,15 +26,15 @@ enum class AudioDownloadSource {
     GH_PROXY
 }
 
-enum class StreamCacheLimit(val maxBytes: Long) {
-    MB_100(100L * 1024 * 1024),
-    MB_300(300L * 1024 * 1024),
-    UNLIMITED(Long.MAX_VALUE);
+enum class ScriptureFontWeight(val weightValue: Int) {
+    NORMAL(400),
+    MEDIUM(500),
+    SEMI_BOLD(600);
 
-    fun label(): String = when (this) {
-        MB_100 -> "100 MB"
-        MB_300 -> "300 MB"
-        UNLIMITED -> "不限"
+    fun label(isTraditional: Boolean): String = when (this) {
+        NORMAL -> if (isTraditional) "標準" else "标准"
+        MEDIUM -> if (isTraditional) "較粗" else "较粗"
+        SEMI_BOLD -> "粗"
     }
 }
 
@@ -149,8 +149,8 @@ data class AppSettings(
     val useDynamicColor: Boolean = true,
     val paletteStyle: ColorPaletteStyle = ColorPaletteStyle.STANDARD,
     val audioSource: AudioDownloadSource = AudioDownloadSource.GITHUB,
-    val streamCacheLimit: StreamCacheLimit = StreamCacheLimit.MB_100,
     val fontSizeSp: Float = 18f,
+    val fontWeight: ScriptureFontWeight = ScriptureFontWeight.NORMAL,
     val lineHeightMultiplier: Float = 1.4f,
     val pageMargin: PageMarginSize = PageMarginSize.MEDIUM,
     val showProperNameUnderline: Boolean = true,

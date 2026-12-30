@@ -50,7 +50,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -61,8 +60,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -76,13 +73,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -104,14 +101,12 @@ import io.github.yzqb.chineseaudiobible.data.model.AppThemeMode
 import io.github.yzqb.chineseaudiobible.data.model.AudioDownloadSource
 import io.github.yzqb.chineseaudiobible.data.model.ColorPaletteStyle
 import io.github.yzqb.chineseaudiobible.data.model.PageMarginSize
-import io.github.yzqb.chineseaudiobible.data.model.StreamCacheLimit
+import io.github.yzqb.chineseaudiobible.data.model.ScriptureFontWeight
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
 import io.github.yzqb.chineseaudiobible.ui.components.ExpressiveConnectedButtonGroup
 import io.github.yzqb.chineseaudiobible.ui.components.JustifiedScriptureText
-import io.github.yzqb.chineseaudiobible.ui.components.SwipeableSnackbarHost
 import io.github.yzqb.chineseaudiobible.ui.reader.RichScriptureParser
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.round
 import kotlin.math.roundToInt
@@ -125,12 +120,9 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val otStatus by viewModel.otPackStatus.collectAsStateWithLifecycle()
     val ntStatus by viewModel.ntPackStatus.collectAsStateWithLifecycle()
-    val streamCacheBytes by viewModel.streamCacheBytes.collectAsStateWithLifecycle()
     val isTc = settings.isTraditional
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     var showLicenseDialog by remember { mutableStateOf(false) }
@@ -186,7 +178,6 @@ fun SettingsScreen(
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        snackbarHost = { SwipeableSnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
@@ -210,94 +201,126 @@ fun SettingsScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Section 1: Offline Audio Packs
+            // Section 1: Audio Resources (M3 Expressive Segmented Cards)
             item {
-                SectionHeader(if (isTc) "離線音訊包" else "离线音频包")
+                SectionHeader(if (isTc) "音訊資源" else "音频资源")
                 Spacer(Modifier.height(8.dp))
-                AudioPackCard(
-                    spec = AudioPackConfig.OT,
-                    status = otStatus,
-                    isTraditional = isTc,
-                    onDownload = { viewModel.startPackDownload(Testament.OT) },
-                    onPause = { viewModel.pausePackDownload(Testament.OT) },
-                    onDelete = { pendingDeletePack = AudioPackConfig.OT }
-                )
-                Spacer(Modifier.height(10.dp))
-                AudioPackCard(
-                    spec = AudioPackConfig.NT,
-                    status = ntStatus,
-                    isTraditional = isTc,
-                    onDownload = { viewModel.startPackDownload(Testament.NT) },
-                    onPause = { viewModel.pausePackDownload(Testament.NT) },
-                    onDelete = { pendingDeletePack = AudioPackConfig.NT }
-                )
-                Spacer(Modifier.height(10.dp))
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = if (isTc) "下載來源" else "下载源",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        ExpressiveConnectedButtonGroup(
-                            options = listOf(
-                                AudioDownloadSource.GITHUB to "GitHub",
-                                AudioDownloadSource.GH_PROXY to "gh-proxy"
-                            ),
-                            selected = settings.audioSource,
-                            onSelect = { viewModel.setAudioSource(it) }
-                        )
+                    AudioPackCard(
+                        spec = AudioPackConfig.OT,
+                        status = otStatus,
+                        isTraditional = isTc,
+                        shape = segmentShape(SegmentPos.TOP),
+                        onDownload = { viewModel.startPackDownload(Testament.OT) },
+                        onPause = { viewModel.pausePackDownload(Testament.OT) },
+                        onDelete = { pendingDeletePack = AudioPackConfig.OT }
+                    )
+                    AudioPackCard(
+                        spec = AudioPackConfig.NT,
+                        status = ntStatus,
+                        isTraditional = isTc,
+                        shape = segmentShape(SegmentPos.MIDDLE),
+                        onDownload = { viewModel.startPackDownload(Testament.NT) },
+                        onPause = { viewModel.pausePackDownload(Testament.NT) },
+                        onDelete = { pendingDeletePack = AudioPackConfig.NT }
+                    )
+                    Surface(
+                        shape = segmentShape(SegmentPos.BOTTOM),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = if (isTc) "音訊線路" else "音频线路",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            ExpressiveConnectedButtonGroup(
+                                options = listOf(
+                                    AudioDownloadSource.GITHUB to "GitHub",
+                                    AudioDownloadSource.GH_PROXY to "gh-proxy"
+                                ),
+                                selected = settings.audioSource,
+                                onSelect = { viewModel.setAudioSource(it) }
+                            )
+                        }
                     }
                 }
             }
 
-            // Section 2: Appearance Theme
+            // Section 2: Appearance Theme (M3 Expressive Segmented Cards)
             item {
                 SectionHeader(if (isTc) "外觀主題" else "外观主题")
                 Spacer(Modifier.height(8.dp))
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
+                val showPaletteSegment = !supportsDynamicColor || !settings.useDynamicColor
+                val dynamicBottomCorner by animateDpAsState(
+                    targetValue = if (showPaletteSegment) 6.dp else 20.dp,
+                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                    label = "dynamic_seg_corner"
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = if (isTc) "主題模式" else "主题模式",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        ExpressiveConnectedButtonGroup(
-                            options = listOf(
-                                AppThemeMode.SYSTEM to (if (isTc) "跟隨系統" else "跟随系统"),
-                                AppThemeMode.LIGHT to (if (isTc) "淺色" else "浅色"),
-                                AppThemeMode.DARK to (if (isTc) "深色" else "深色")
-                            ),
-                            selected = settings.themeMode,
-                            onSelect = { viewModel.setThemeMode(it) }
-                        )
+                    Surface(
+                        shape = segmentShape(SegmentPos.TOP),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = if (isTc) "主題模式" else "主题模式",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            ExpressiveConnectedButtonGroup(
+                                options = listOf(
+                                    AppThemeMode.SYSTEM to (if (isTc) "跟隨系統" else "跟随系统"),
+                                    AppThemeMode.LIGHT to (if (isTc) "淺色" else "浅色"),
+                                    AppThemeMode.DARK to (if (isTc) "深色" else "深色")
+                                ),
+                                selected = settings.themeMode,
+                                onSelect = { viewModel.setThemeMode(it) }
+                            )
+                        }
+                    }
 
-                        if (supportsDynamicColor) {
-                            Spacer(Modifier.height(12.dp))
+                    if (supportsDynamicColor) {
+                        Surface(
+                            shape = RoundedCornerShape(
+                                topStart = 6.dp,
+                                topEnd = 6.dp,
+                                bottomStart = dynamicBottomCorner,
+                                bottomEnd = dynamicBottomCorner
+                            ),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             SettingSwitchRow(
                                 title = if (isTc) "動態配色" else "动态配色",
                                 checked = settings.useDynamicColor,
-                                onCheckedChange = { viewModel.setUseDynamicColor(it) }
+                                onCheckedChange = { viewModel.setUseDynamicColor(it) },
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                             )
                         }
+                    }
 
-                        AnimatedVisibility(
-                            visible = !supportsDynamicColor || !settings.useDynamicColor,
-                            enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                                fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                            exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+                    AnimatedVisibility(
+                        visible = showPaletteSegment,
+                        enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                            fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                        exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                            fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+                    ) {
+                        Surface(
+                            shape = segmentShape(SegmentPos.BOTTOM),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column {
-                                Spacer(Modifier.height(10.dp))
+                            Column(modifier = Modifier.padding(16.dp)) {
                                 Text(
                                     text = if (isTc) "配色風格" else "配色风格",
                                     style = MaterialTheme.typography.titleMedium
@@ -317,42 +340,53 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 3: Reading & Typography
+            // Section 3: Reading & Typography (M3 Expressive Segmented Cards)
             item {
                 SectionHeader(if (isTc) "閱讀排版" else "阅读排版")
                 Spacer(Modifier.height(8.dp))
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "文字版本",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        ExpressiveConnectedButtonGroup(
-                            options = listOf(
-                                false to (if (isTc) "簡體中文" else "简体中文"),
-                                true to (if (isTc) "繁體中文" else "繁体中文")
-                            ),
-                            selected = isTc,
-                            onSelect = { viewModel.setTraditional(it) }
-                        )
+                    Surface(
+                        shape = segmentShape(SegmentPos.TOP),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = "文字版本",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            ExpressiveConnectedButtonGroup(
+                                options = listOf(
+                                    false to (if (isTc) "簡體中文" else "简体中文"),
+                                    true to (if (isTc) "繁體中文" else "繁体中文")
+                                ),
+                                selected = isTc,
+                                onSelect = { viewModel.setTraditional(it) }
+                            )
+                        }
+                    }
 
-                        Spacer(Modifier.height(16.dp))
-
-                        // Unified Live Typography Preview Card
-                        val isTypographyModified =
-                            settings.fontSizeSp.roundToInt() != 18 ||
-                                abs(settings.lineHeightMultiplier - 1.4f) > 0.01f ||
-                                settings.pageMargin != PageMarginSize.MEDIUM
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                    Surface(
+                        shape = segmentShape(SegmentPos.MIDDLE),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            // Unified Live Typography Preview Card
+                            val isTypographyModified =
+                                settings.fontSizeSp.roundToInt() != 18 ||
+                                    settings.fontWeight != ScriptureFontWeight.NORMAL ||
+                                    abs(settings.lineHeightMultiplier - 1.4f) > 0.01f ||
+                                    settings.pageMargin != PageMarginSize.MEDIUM
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                             Text(
                                 text = if (isTc) "排版預覽" else "排版预览",
                                 style = MaterialTheme.typography.titleMedium
@@ -425,6 +459,7 @@ fun SettingsScreen(
                                     text = androidx.compose.ui.text.AnnotatedString(previewSampleText),
                                     fontSize = settings.fontSizeSp.sp,
                                     lineHeight = settings.effectiveLineHeightSp().sp,
+                                    fontWeight = FontWeight(settings.fontWeight.weightValue),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     justify = true,
                                     modifier = Modifier
@@ -577,6 +612,22 @@ fun SettingsScreen(
                             }
                         }
 
+                        // Scripture Font Weight (Pixel-safe 400 / 500 / 600)
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = if (isTc) "字重" else "字重",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        ExpressiveConnectedButtonGroup(
+                            options = ScriptureFontWeight.entries.map { it to it.label(isTc) },
+                            selected = settings.fontWeight,
+                            onSelect = { w ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.setFontWeight(w)
+                            }
+                        )
+
                         // Horizontal Page Margin (Text Column Width)
                         Spacer(Modifier.height(12.dp))
                         Text(
@@ -589,143 +640,93 @@ fun SettingsScreen(
                             selected = settings.pageMargin,
                             onSelect = { viewModel.setPageMargin(it) }
                         )
+                        }
+                    }
 
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                    Surface(
+                        shape = segmentShape(SegmentPos.MIDDLE),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         SettingSwitchRow(
                             title = if (isTc) "顯示人名地名專名線" else "显示人名地名专名线",
                             checked = settings.showProperNameUnderline,
-                            onCheckedChange = { viewModel.setShowProperNameUnderline(it) }
+                            onCheckedChange = { viewModel.setShowProperNameUnderline(it) },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                         )
+                    }
+
+                    Surface(
+                        shape = segmentShape(SegmentPos.BOTTOM),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         SettingSwitchRow(
                             title = if (isTc) "顯示平行經文引用" else "显示平行经文引用",
                             checked = settings.showCrossRefs,
-                            onCheckedChange = { viewModel.setShowCrossRefs(it) }
+                            onCheckedChange = { viewModel.setShowCrossRefs(it) },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                         )
                     }
                 }
             }
 
-            // Section 4: Playback Settings
+            // Section 4: Playback Settings (M3 Expressive Segmented Cards)
             item {
                 SectionHeader(if (isTc) "播放設定" else "播放设置")
                 Spacer(Modifier.height(8.dp))
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = if (isTc) "快退 / 快進時長" else "快退 / 快进时长",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        ExpressiveConnectedButtonGroup(
-                            options = listOf(5 to "5 秒", 10 to "10 秒", 15 to "15 秒"),
-                            selected = settings.seekIncrementSeconds,
-                            onSelect = { viewModel.setSeekIncrementSeconds(it) }
-                        )
-
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                        SettingSwitchRow(
-                            title = if (isTc) "播放時自動跟隨" else "播放时自动跟随",
-                            checked = settings.autoScrollToActiveVerse,
-                            onCheckedChange = { viewModel.setAutoScrollToActiveVerse(it) }
-                        )
-                        SettingSwitchRow(
-                            title = if (isTc) "自動連播下一章" else "自动连播下一章",
-                            checked = settings.autoContinueNextChapter,
-                            onCheckedChange = { viewModel.setAutoContinueNextChapter(it) }
-                        )
-                    }
-                }
-            }
-
-            // Section 5: Online Stream Cache
-            item {
-                SectionHeader(if (isTc) "線上快取" else "在线缓存")
-                Spacer(Modifier.height(8.dp))
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Surface(
+                        shape = segmentShape(SegmentPos.TOP),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
                             Text(
-                                text = if (isTc) "快取上限" else "缓存上限",
+                                text = if (isTc) "快退 / 快進時長" else "快退 / 快进时长",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Spacer(Modifier.height(8.dp))
                             ExpressiveConnectedButtonGroup(
-                                options = StreamCacheLimit.entries.map { it to it.label() },
-                                selected = settings.streamCacheLimit,
-                                onSelect = { limit ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.setStreamCacheLimit(limit)
-                                }
+                                options = listOf(5 to "5 秒", 10 to "10 秒", 15 to "15 秒"),
+                                selected = settings.seekIncrementSeconds,
+                                onSelect = { viewModel.setSeekIncrementSeconds(it) }
                             )
                         }
-                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp))
-                        val hasCache = streamCacheBytes > 0L
-                        val cacheMb = streamCacheBytes / (1024.0 * 1024.0)
-                        val disabledAlpha = 0.38f
-                        ListItem(
-                            onClick = {
-                                if (hasCache) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.clearStreamCache()
-                                    scope.launch {
-                                        snackbarHostState.currentSnackbarData?.dismiss()
-                                        snackbarHostState.showSnackbar(
-                                            message = if (isTc) "已清除線上快取" else "已清除在线缓存",
-                                            duration = SnackbarDuration.Short
-                                        )
-                                    }
-                                }
-                            },
-                            enabled = hasCache,
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            leadingContent = {
-                                Icon(
-                                    Icons.Rounded.DeleteOutline,
-                                    contentDescription = null,
-                                    tint = if (hasCache) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface.copy(alpha = disabledAlpha)
-                                    }
-                                )
-                            },
-                            supportingContent = {
-                                Text(
-                                    text = if (hasCache) {
-                                        "已使用 %.1f MB".format(cacheMb)
-                                    } else {
-                                        if (isTc) "目前無快取" else "当前无缓存"
-                                    },
-                                    color = if (hasCache) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface.copy(alpha = disabledAlpha)
-                                    }
-                                )
-                            }
-                        ) {
-                            Text(
-                                text = if (isTc) "清除線上快取" else "清除在线缓存",
-                                color = if (hasCache) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface.copy(alpha = disabledAlpha)
-                                }
-                            )
-                        }
+                    }
+
+                    Surface(
+                        shape = segmentShape(SegmentPos.MIDDLE),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        SettingSwitchRow(
+                            title = if (isTc) "播放時自動跟隨" else "播放时自动跟随",
+                            checked = settings.autoScrollToActiveVerse,
+                            onCheckedChange = { viewModel.setAutoScrollToActiveVerse(it) },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Surface(
+                        shape = segmentShape(SegmentPos.BOTTOM),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        SettingSwitchRow(
+                            title = if (isTc) "自動連播下一章" else "自动连播下一章",
+                            checked = settings.autoContinueNextChapter,
+                            onCheckedChange = { viewModel.setAutoContinueNextChapter(it) },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
                     }
                 }
             }
 
-            // Section 6: About (Material 3 Expressive segmented list items)
+            // Section 5: About (Material 3 Expressive segmented list items)
             item {
                 SectionHeader(if (isTc) "關於" else "关于")
                 Spacer(Modifier.height(8.dp))
@@ -807,7 +808,7 @@ fun SettingsScreen(
             title = {
                 Text(
                     if (isInstalled) {
-                        if (isTc) "刪除離線音訊包" else "删除离线音频包"
+                        if (isTc) "刪除離線音訊" else "删除离线音频"
                     } else {
                         if (isTc) "清除下載快取" else "清除下载缓存"
                     }
@@ -817,9 +818,9 @@ fun SettingsScreen(
                 Text(
                     if (isInstalled) {
                         if (isTc) {
-                            "確定要刪除${label}離線音訊包（約 $sizeStr）嗎？刪除後需要重新下載才能離線播放。"
+                            "確定要刪除${label}離線音訊（約 $sizeStr）嗎？刪除後將改回線上播放。"
                         } else {
-                            "确定要删除${label}离线音频包（约 $sizeStr）吗？删除后需要重新下载才能离线播放。"
+                            "确定要删除${label}离线音频（约 $sizeStr）吗？删除后将改回在线播放。"
                         }
                     } else {
                         if (isTc) {
@@ -900,6 +901,15 @@ ${if (isTc) "經文文本：" else "经文文本："}
     }
 }
 
+private enum class SegmentPos { TOP, MIDDLE, BOTTOM, SINGLE }
+
+private fun segmentShape(pos: SegmentPos): Shape = when (pos) {
+    SegmentPos.TOP -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+    SegmentPos.MIDDLE -> RoundedCornerShape(6.dp)
+    SegmentPos.BOTTOM -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+    SegmentPos.SINGLE -> RoundedCornerShape(20.dp)
+}
+
 @Composable
 private fun SectionHeader(title: String) {
     Text(
@@ -915,13 +925,13 @@ private fun SectionHeader(title: String) {
 private fun SettingSwitchRow(
     title: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.small)
             .toggleable(
                 value = checked,
                 role = Role.Switch,
@@ -930,14 +940,14 @@ private fun SettingSwitchRow(
                     onCheckedChange(next)
                 }
             )
-            .heightIn(min = 48.dp)
-            .padding(vertical = 4.dp),
+            .then(modifier)
+            .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(12.dp))
@@ -965,13 +975,14 @@ private fun AudioPackCard(
     spec: AudioPackSpec,
     status: PackStatus,
     isTraditional: Boolean,
+    shape: Shape = MaterialTheme.shapes.large,
     onDownload: () -> Unit,
     onPause: () -> Unit,
     onDelete: () -> Unit
 ) {
     val label = spec.testament.label(isTraditional)
     Surface(
-        shape = MaterialTheme.shapes.large,
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -987,9 +998,8 @@ private fun AudioPackCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isTraditional) "${label}音訊包" else "${label}音频包",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
+                        text = if (isTraditional) "${label}離線音訊" else "${label}离线音频",
+                        style = MaterialTheme.typography.titleMedium
                     )
                     Text(
                         text = "%.1f MB".format(spec.sizeMb),

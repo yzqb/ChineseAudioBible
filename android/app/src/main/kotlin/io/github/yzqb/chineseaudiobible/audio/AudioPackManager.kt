@@ -67,34 +67,15 @@ class AudioPackManager(private val context: Context) {
     @Volatile
     private var activePlayingFileName: String? = null
 
-    @Volatile
-    private var maxStreamCacheBytes: Long = DEFAULT_STREAM_CACHE_BYTES
-
     private val _otStatus = MutableStateFlow<PackStatus>(PackStatus.NotInstalled())
     val otStatus: StateFlow<PackStatus> = _otStatus.asStateFlow()
 
     private val _ntStatus = MutableStateFlow<PackStatus>(PackStatus.NotInstalled())
     val ntStatus: StateFlow<PackStatus> = _ntStatus.asStateFlow()
 
-    private val _streamCacheBytes = MutableStateFlow(0L)
-    val streamCacheBytes: StateFlow<Long> = _streamCacheBytes.asStateFlow()
-
-    companion object {
-        const val DEFAULT_STREAM_CACHE_BYTES = 100L * 1024 * 1024
-    }
-
-    fun setStreamCacheLimitBytes(limitBytes: Long) {
-        maxStreamCacheBytes = limitBytes.coerceAtLeast(10L * 1024 * 1024)
-        scope.launch {
-            evictStreamCacheIfNeeded()
-            refreshStreamCacheSize()
-        }
-    }
-
     init {
         cleanupLegacyMp3Files()
         rebuildIndexAndRefresh()
-        refreshStreamCacheSize()
     }
 
     /**
@@ -138,7 +119,6 @@ class AudioPackManager(private val context: Context) {
                 val leftover = File(streamCacheDir, previous)
                 if (leftover.exists()) {
                     leftover.delete()
-                    refreshStreamCacheSize()
                 }
             }
         }
@@ -227,13 +207,10 @@ class AudioPackManager(private val context: Context) {
                         part.delete()
                     }
                     dest.setLastModified(System.currentTimeMillis())
-                    evictStreamCacheIfNeeded()
-                    refreshStreamCacheSize()
                     // Re-check offline pack in case pack finished while fetching
                     if (zipEntries.containsKey(canonicalName)) {
                         if (activePlayingFileName != canonicalName) {
                             dest.delete()
-                            refreshStreamCacheSize()
                         }
                         return Result.success(Uri.parse("zipaudio://pack/$canonicalName"))
                     }
@@ -264,37 +241,6 @@ class AudioPackManager(private val context: Context) {
             header[3] == 'S'.code.toByte()
     }
 
-    private fun evictStreamCacheIfNeeded() {
-        val limit = maxStreamCacheBytes
-        if (limit == Long.MAX_VALUE) return
-        val files = streamCacheDir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".opus", ignoreCase = true) }
-            ?: return
-        var total = files.sumOf { it.length() }
-        if (total <= limit) return
-
-        val sortedOldest = files.sortedBy { it.lastModified() }
-        for (f in sortedOldest) {
-            if (total <= limit) break
-            if (f.name == activePlayingFileName) continue
-            val len = f.length()
-            if (f.delete()) {
-                total -= len
-            }
-        }
-    }
-
-    fun clearStreamCache() {
-        scope.launch {
-            streamCacheDir.listFiles()?.forEach { f ->
-                if (f.isFile && f.name != activePlayingFileName) {
-                    f.delete()
-                }
-            }
-            refreshStreamCacheSize()
-        }
-    }
-
     private fun deleteStreamCacheForTestament(spec: AudioPackSpec) {
         streamCacheDir.listFiles()?.forEach { f ->
             if (!f.isFile) return@forEach
@@ -305,15 +251,6 @@ class AudioPackManager(private val context: Context) {
                 f.delete()
             }
         }
-        refreshStreamCacheSize()
-    }
-
-    private fun refreshStreamCacheSize() {
-        val bytes = streamCacheDir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".opus", ignoreCase = true) }
-            ?.sumOf { it.length() }
-            ?: 0L
-        _streamCacheBytes.value = bytes
     }
 
     private fun cleanupLegacyMp3Files() {
@@ -491,8 +428,8 @@ class AudioPackManager(private val context: Context) {
                     if (!success) {
                         val partial = if (partFile.exists()) partFile.length() else 0L
                         flow.value = PackStatus.Error(
-                            messageSc = lastErrorSc ?: "下载失败，可切换下载源后继续",
-                            messageTc = lastErrorTc ?: "下載失敗，可切換下載來源後繼續",
+                            messageSc = lastErrorSc ?: "下载失败，可切换音频线路后继续",
+                            messageTc = lastErrorTc ?: "下載失敗，可切換音訊線路後繼續",
                             partialBytes = partial
                         )
                         return@launch

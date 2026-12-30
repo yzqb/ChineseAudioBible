@@ -499,11 +499,11 @@ fun ReaderScreen(
         viewModel.missingAudioEvents.collect { testament ->
             val label = testament.label(isTc)
             val msg = if (isTc) {
-                "無法線上載入${label}音訊，請檢查網路或下載離線包"
+                "無法載入${label}音訊，請檢查網路或切換線路"
             } else {
-                "无法在线加载${label}音频，请检查网络或下载离线包"
+                "无法加载${label}音频，请检查网络或切换线路"
             }
-            val action = if (isTc) "去下載" else "去下载"
+            val action = if (isTc) "去設定" else "去设置"
             missingAudioSnackbarTestament = testament
             val res = snackbarHostState.showSnackbar(
                 message = msg,
@@ -1373,6 +1373,7 @@ private fun VerseItemRow(
                     fontSize = settings.fontSizeSp.sp,
                     lineHeight = settings.effectiveLineHeightSp().sp,
                     color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight(settings.fontWeight.weightValue),
                     justify = !verse.isPoetry
                 )
                 if (verse.footnotes(isTc).isNotEmpty()) {

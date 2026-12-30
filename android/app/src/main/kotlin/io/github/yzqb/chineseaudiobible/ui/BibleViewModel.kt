@@ -16,8 +16,8 @@ import io.github.yzqb.chineseaudiobible.data.model.BookmarkItem
 import io.github.yzqb.chineseaudiobible.data.model.ChapterInfo
 import io.github.yzqb.chineseaudiobible.data.model.ColorPaletteStyle
 import io.github.yzqb.chineseaudiobible.data.model.PageMarginSize
+import io.github.yzqb.chineseaudiobible.data.model.ScriptureFontWeight
 import io.github.yzqb.chineseaudiobible.data.model.SearchResult
-import io.github.yzqb.chineseaudiobible.data.model.StreamCacheLimit
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.data.model.Verse
 import io.github.yzqb.chineseaudiobible.player.PlaybackUiState
@@ -85,7 +85,6 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
     val bookmarks: StateFlow<List<BookmarkItem>> = userDb.bookmarks
     val otPackStatus: StateFlow<PackStatus> = audioManager.otStatus
     val ntPackStatus: StateFlow<PackStatus> = audioManager.ntStatus
-    val streamCacheBytes: StateFlow<Long> = audioManager.streamCacheBytes
     val missingAudioEvents = player.missingAudioEvents
 
     private val _readerState = MutableStateFlow(ReaderUiState())
@@ -112,7 +111,6 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
             val books = bibleDb.getAllBooks()
             val initialSettings = prefs.settingsFlow.first()
             applyAppLocale(initialSettings.isTraditional)
-            audioManager.setStreamCacheLimitBytes(initialSettings.streamCacheLimit.maxBytes)
             _readerState.update { it.copy(books = books) }
             loadChapter(
                 bookId = initialSettings.lastBookId,
@@ -448,6 +446,10 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefs.setFontSizeSp(sp) }
     }
 
+    fun setFontWeight(weight: ScriptureFontWeight) {
+        viewModelScope.launch { prefs.setFontWeight(weight) }
+    }
+
     fun setLineHeightMultiplier(mult: Float) {
         viewModelScope.launch { prefs.setLineHeightMultiplier(mult) }
     }
@@ -459,6 +461,7 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
     fun resetTypographyDefaults() {
         viewModelScope.launch {
             prefs.setFontSizeSp(18f)
+            prefs.setFontWeight(ScriptureFontWeight.NORMAL)
             prefs.setLineHeightMultiplier(1.4f)
             prefs.setPageMargin(PageMarginSize.MEDIUM)
         }
@@ -491,14 +494,5 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deletePack(testament: Testament) {
         audioManager.deletePack(testament)
-    }
-
-    fun clearStreamCache() {
-        audioManager.clearStreamCache()
-    }
-
-    fun setStreamCacheLimit(limit: StreamCacheLimit) {
-        audioManager.setStreamCacheLimitBytes(limit.maxBytes)
-        viewModelScope.launch { prefs.setStreamCacheLimit(limit) }
     }
 }

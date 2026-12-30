@@ -15,7 +15,7 @@ import io.github.yzqb.chineseaudiobible.data.model.AppThemeMode
 import io.github.yzqb.chineseaudiobible.data.model.AudioDownloadSource
 import io.github.yzqb.chineseaudiobible.data.model.ColorPaletteStyle
 import io.github.yzqb.chineseaudiobible.data.model.PageMarginSize
-import io.github.yzqb.chineseaudiobible.data.model.StreamCacheLimit
+import io.github.yzqb.chineseaudiobible.data.model.ScriptureFontWeight
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlin.math.abs
@@ -32,8 +32,8 @@ class UserPreferences(private val context: Context) {
         val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         val PALETTE_STYLE = stringPreferencesKey("palette_style")
         val AUDIO_SOURCE = stringPreferencesKey("audio_source")
-        val STREAM_CACHE_LIMIT = stringPreferencesKey("stream_cache_limit")
         val FONT_SIZE_SP = floatPreferencesKey("font_size_sp")
+        val FONT_WEIGHT = stringPreferencesKey("scripture_font_weight")
         val LINE_HEIGHT_MULT = floatPreferencesKey("line_height_mult")
         val PAGE_MARGIN = stringPreferencesKey("page_margin")
         val SHOW_PROPER_NAME_UNDERLINE = booleanPreferencesKey("show_proper_name_underline")
@@ -61,10 +61,10 @@ class UserPreferences(private val context: Context) {
             audioSource = p[Keys.AUDIO_SOURCE]?.let { name ->
                 AudioDownloadSource.entries.firstOrNull { it.name == name }
             } ?: AudioDownloadSource.GITHUB,
-            streamCacheLimit = p[Keys.STREAM_CACHE_LIMIT]?.let { name ->
-                StreamCacheLimit.entries.firstOrNull { it.name == name }
-            } ?: StreamCacheLimit.MB_100,
             fontSizeSp = snapFontSize(p[Keys.FONT_SIZE_SP] ?: 18f),
+            fontWeight = p[Keys.FONT_WEIGHT]?.let { name ->
+                ScriptureFontWeight.entries.firstOrNull { it.name == name }
+            } ?: ScriptureFontWeight.NORMAL,
             lineHeightMultiplier = snapLineHeight(p[Keys.LINE_HEIGHT_MULT] ?: 1.4f),
             pageMargin = p[Keys.PAGE_MARGIN]?.let { name ->
                 PageMarginSize.entries.firstOrNull { it.name == name }
@@ -102,12 +102,12 @@ class UserPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.AUDIO_SOURCE] = source.name }
     }
 
-    suspend fun setStreamCacheLimit(limit: StreamCacheLimit) {
-        context.dataStore.edit { it[Keys.STREAM_CACHE_LIMIT] = limit.name }
-    }
-
     suspend fun setFontSizeSp(sp: Float) {
         context.dataStore.edit { it[Keys.FONT_SIZE_SP] = snapFontSize(sp) }
+    }
+
+    suspend fun setFontWeight(weight: ScriptureFontWeight) {
+        context.dataStore.edit { it[Keys.FONT_WEIGHT] = weight.name }
     }
 
     suspend fun setLineHeightMultiplier(mult: Float) {

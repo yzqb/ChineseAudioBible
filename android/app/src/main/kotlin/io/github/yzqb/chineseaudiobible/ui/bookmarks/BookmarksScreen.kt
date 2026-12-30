@@ -454,6 +454,7 @@ private fun BookmarkRowCard(
                     style = TextStyle(
                         fontSize = settings.fontSizeSp.sp,
                         lineHeight = settings.effectiveLineHeightSp().sp,
+                        fontWeight = FontWeight(settings.fontWeight.weightValue),
                         color = MaterialTheme.colorScheme.onSurface,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                         lineHeightStyle = LineHeightStyle(
