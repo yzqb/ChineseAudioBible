@@ -18,7 +18,7 @@ class BibleDatabase(private val context: Context) {
 
     companion object {
         private const val ASSET_NAME = "bible.db"
-        private const val DB_FILE_NAME = "bible_v3.db"
+        private const val DB_FILE_NAME = "bible_v4.db"
     }
 
     private val mutex = Mutex()
@@ -36,6 +36,7 @@ class BibleDatabase(private val context: Context) {
                     // Clean up older DB revisions if present
                     File(targetFile.parentFile, "bible_v1.db").delete()
                     File(targetFile.parentFile, "bible_v2.db").delete()
+                    File(targetFile.parentFile, "bible_v3.db").delete()
                     val tmpFile = File(targetFile.parentFile, "$DB_FILE_NAME.tmp")
                     context.assets.open(ASSET_NAME).use { input ->
                         tmpFile.outputStream().use { output ->
@@ -115,7 +116,7 @@ class BibleDatabase(private val context: Context) {
         val list = mutableListOf<Verse>()
         database.rawQuery(
             """
-            SELECT id, book_id, chapter, verse, text_sc, text_tc, rich_sc, rich_tc,
+            SELECT id, book_id, chapter, verse, verse_label, text_sc, text_tc, rich_sc, rich_tc,
                    is_paragraph_start, is_poetry, stanza_break_before,
                    cross_ref_sc, cross_ref_tc, speaker_sc, speaker_tc,
                    footnotes_sc, footnotes_tc, start_ms, end_ms
@@ -132,21 +133,22 @@ class BibleDatabase(private val context: Context) {
                         bookId = c.getInt(1),
                         chapter = c.getInt(2),
                         verse = c.getInt(3),
-                        textSc = c.getString(4),
-                        textTc = c.getString(5),
-                        richSc = c.getString(6),
-                        richTc = c.getString(7),
-                        isParagraphStart = c.getInt(8) == 1,
-                        isPoetry = c.getInt(9) == 1,
-                        stanzaBreakBefore = c.getInt(10) == 1,
-                        crossRefSc = if (c.isNull(11)) null else c.getString(11),
-                        crossRefTc = if (c.isNull(12)) null else c.getString(12),
-                        speakerSc = if (c.isNull(13)) null else c.getString(13),
-                        speakerTc = if (c.isNull(14)) null else c.getString(14),
-                        footnotesSc = parseJsonStringList(if (c.isNull(15)) null else c.getString(15)),
-                        footnotesTc = parseJsonStringList(if (c.isNull(16)) null else c.getString(16)),
-                        startMs = c.getLong(17),
-                        endMs = c.getLong(18)
+                        verseLabel = c.getString(4),
+                        textSc = c.getString(5),
+                        textTc = c.getString(6),
+                        richSc = c.getString(7),
+                        richTc = c.getString(8),
+                        isParagraphStart = c.getInt(9) == 1,
+                        isPoetry = c.getInt(10) == 1,
+                        stanzaBreakBefore = c.getInt(11) == 1,
+                        crossRefSc = if (c.isNull(12)) null else c.getString(12),
+                        crossRefTc = if (c.isNull(13)) null else c.getString(13),
+                        speakerSc = if (c.isNull(14)) null else c.getString(14),
+                        speakerTc = if (c.isNull(15)) null else c.getString(15),
+                        footnotesSc = parseJsonStringList(if (c.isNull(16)) null else c.getString(16)),
+                        footnotesTc = parseJsonStringList(if (c.isNull(17)) null else c.getString(17)),
+                        startMs = c.getLong(18),
+                        endMs = c.getLong(19)
                     )
                 )
             }

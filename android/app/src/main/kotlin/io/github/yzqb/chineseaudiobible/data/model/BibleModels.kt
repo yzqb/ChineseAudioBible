@@ -79,6 +79,7 @@ data class Verse(
     val bookId: Int,
     val chapter: Int,
     val verse: Int,
+    val verseLabel: String = verse.toString(),
     val textSc: String,
     val textTc: String,
     val richSc: String,

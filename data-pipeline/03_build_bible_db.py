@@ -48,6 +48,7 @@ CREATE TABLE verses (
     book_id INTEGER NOT NULL,
     chapter INTEGER NOT NULL,
     verse INTEGER NOT NULL,
+    verse_label TEXT NOT NULL,
     text_sc TEXT NOT NULL,
     text_tc TEXT NOT NULL,
     rich_sc TEXT NOT NULL,
@@ -174,7 +175,7 @@ def main():
                 fn_sc = json.dumps(v["footnotes_sc"], ensure_ascii=False) if v["footnotes_sc"] else None
                 fn_tc = json.dumps(v["footnotes_tc"], ensure_ascii=False) if v["footnotes_tc"] else None
                 verse_rows.append((
-                    v_id, bid, cnum, vnum,
+                    v_id, bid, cnum, vnum, v.get("verse_label", str(vnum)),
                     v["text_sc"], v["text_tc"],
                     v["rich_sc"], v["rich_tc"],
                     v["is_paragraph_start"], v["is_poetry"], v["stanza_break_before"],
@@ -186,7 +187,7 @@ def main():
 
     cur.executemany("INSERT INTO books VALUES (?,?,?,?,?,?,?,?)", book_rows)
     cur.executemany("INSERT INTO chapters VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", chapter_rows)
-    cur.executemany("INSERT INTO verses VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", verse_rows)
+    cur.executemany("INSERT INTO verses VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", verse_rows)
     conn.commit()
     cur.execute("VACUUM")
     conn.commit()

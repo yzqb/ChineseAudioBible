@@ -9,6 +9,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -758,7 +759,7 @@ fun ReaderScreen(
                     .padding(bottom = 24.dp)
             ) {
                 Text(
-                    text = "$bookName ${verse.chapter}:${verse.verse}",
+                    text = "$bookName ${verse.chapter}:${verse.verseLabel}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
@@ -806,7 +807,7 @@ fun ReaderScreen(
                 ListItem(
                     onClick = {
                         selectedVerseForActions = null
-                        val clipText = "$bookName ${verse.chapter}:${verse.verse} ${verse.text(isTc)}"
+                        val clipText = "$bookName ${verse.chapter}:${verse.verseLabel} ${verse.text(isTc)}"
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("scripture", clipText))
                         scope.launch {
@@ -842,7 +843,7 @@ fun ReaderScreen(
                     .padding(bottom = 28.dp)
             ) {
                 Text(
-                    text = "$bookName ${verse.chapter}:${verse.verse} · " + if (isTc) "腳註" else "脚注",
+                    text = "$bookName ${verse.chapter}:${verse.verseLabel} · " + if (isTc) "腳註" else "脚注",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1017,12 +1018,19 @@ private fun VerseItemRow(
                     .width((startMargin - 10.dp).coerceAtLeast(16.dp))
                     .padding(top = 10.dp)
             ) {
+                val isMergedVerse = "-" in verse.verseLabel
+                val displayVerseNum = if (isMergedVerse) {
+                    verse.verseLabel.replace("-", "–\n")
+                } else {
+                    verse.verseLabel
+                }
                 Text(
-                    text = "${verse.verse}",
-                    fontSize = 11.sp,
-                    lineHeight = 13.sp,
-                    maxLines = 1,
+                    text = displayVerseNum,
+                    fontSize = if (isMergedVerse) 9.5.sp else 11.sp,
+                    lineHeight = if (isMergedVerse) 10.sp else 13.sp,
+                    maxLines = if (isMergedVerse) 2 else 1,
                     softWrap = false,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
                     fontWeight = if (isActive || isSearchHighlighted) FontWeight.Bold else FontWeight.Medium,
                     color = verseNumColor
                 )
@@ -1518,6 +1526,7 @@ private fun SleepTimerSheet(
     val sleepBackProgress = remember { Animatable(0f) }
     var sleepBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     val sleepSheetScope = rememberCoroutineScope()
+    val sleepBackContext = LocalContext.current
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1526,16 +1535,31 @@ private fun SleepTimerSheet(
         )
     ) {
         PredictiveBackHandler(enabled = showCustomPicker) { backEventFlow ->
+            val reduceMotion = try {
+                android.provider.Settings.Global.getFloat(
+                    sleepBackContext.contentResolver,
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                    1f
+                ) == 0f
+            } catch (_: Exception) {
+                false
+            }
+            val easing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
             try {
                 backEventFlow.collect { event ->
                     sleepBackEdge = event.swipeEdge
-                    sleepBackProgress.snapTo(event.progress)
+                    if (!reduceMotion) {
+                        sleepBackProgress.snapTo(easing.transform(event.progress.coerceIn(0f, 1f)))
+                    }
                 }
                 showCustomPicker = false
                 sleepBackProgress.snapTo(0f)
             } catch (_: CancellationException) {
                 sleepSheetScope.launch {
-                    sleepBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                    sleepBackProgress.animateTo(
+                        0f,
+                        spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                    )
                 }
             }
         }
@@ -1805,6 +1829,7 @@ private fun BookChapterPickerSheet(
     val pickerBackProgress = remember { Animatable(0f) }
     var pickerBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     val pickerScope = rememberCoroutineScope()
+    val pickerContext = LocalContext.current
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1814,16 +1839,31 @@ private fun BookChapterPickerSheet(
         )
     ) {
         PredictiveBackHandler(enabled = pickedBook != null) { backEventFlow ->
+            val reduceMotion = try {
+                android.provider.Settings.Global.getFloat(
+                    pickerContext.contentResolver,
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                    1f
+                ) == 0f
+            } catch (_: Exception) {
+                false
+            }
+            val easing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
             try {
                 backEventFlow.collect { event ->
                     pickerBackEdge = event.swipeEdge
-                    pickerBackProgress.snapTo(event.progress)
+                    if (!reduceMotion) {
+                        pickerBackProgress.snapTo(easing.transform(event.progress.coerceIn(0f, 1f)))
+                    }
                 }
                 pickedBook = null
                 pickerBackProgress.snapTo(0f)
             } catch (_: CancellationException) {
                 pickerScope.launch {
-                    pickerBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                    pickerBackProgress.animateTo(
+                        0f,
+                        spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                    )
                 }
             }
         }

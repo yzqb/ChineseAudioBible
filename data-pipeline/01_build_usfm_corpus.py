@@ -140,7 +140,31 @@ def rich_to_plain(rich: str) -> str:
     plain = plain.replace("<<", "").replace(">>", "")
     plain = plain.replace("\n", " ")
     plain = re.sub(r"\s+", " ", plain).strip()
+    plain = re.sub(r"(?<=[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef「」『』—－·‧]) +", "", plain)
+    plain = re.sub(r" +(?=[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef「」『』—－·‧])", "", plain)
     return plain
+
+
+def normalize_rich_lines(rich: str) -> str:
+    """Clean stray spaces inside CJK text, proper names, and around footnotes while preserving newlines."""
+    lines = []
+    for raw_ln in rich.split("\n"):
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        # Strip spaces inside {{...}} and [[...]]
+        ln = re.sub(r"\{\{\s*(.*?)\s*\}\}", r"{{\1}}", ln)
+        ln = re.sub(r"\[\[\s*(.*?)\s*\]\]", r"[[\1]]", ln)
+        # Strip spaces around footnote tokens [f:N]
+        ln = re.sub(r"\s*(\[f:\d+\])\s*", r"\1", ln)
+        # Strip spaces before <<Selah>> (client parser prepends its own visual space)
+        ln = re.sub(r"\s*(<<.*?>>)", r"\1", ln)
+        # Strip stray ASCII spaces adjacent to CJK chars / CJK punctuation / inline markers
+        ln = re.sub(r"(?<=[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef「」『』—－·‧\}\]]) +", "", ln)
+        ln = re.sub(r" +(?=[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef「」『』—－·‧\{\[])", "", ln)
+        ln = re.sub(r" +", " ", ln).strip()
+        lines.append(ln)
+    return "\n".join(lines)
 
 
 def download_if_missing(url: str, dest: Path):
@@ -174,7 +198,7 @@ def clean_inline(raw: str, is_tc: bool, footnotes_out: list[str] | None = None) 
       <<...>> = \qs (Selah)
       [f:N]   = footnote N index
     """
-    s = raw.replace("\u3000", "")
+    s = raw.replace("\u3000", "").replace("......", "……")
     if is_tc:
         s = s.replace("上帝", "神")
 
@@ -190,6 +214,7 @@ def clean_inline(raw: str, is_tc: bool, footnotes_out: list[str] | None = None) 
         fn_text = INLINE_QS_RE.sub(r"\1", fn_text)
         fn_text = INLINE_FV_RE.sub(r"\1", fn_text)
         fn_text = re.sub(r"\\\+?f[rtqv]\*?\s*", "", fn_text).strip()
+        fn_text = fn_text.replace("*", "").replace("......", "……")
         if footnotes_out is not None:
             idx = len(footnotes_out)
             footnotes_out.append(fn_text)
@@ -203,18 +228,11 @@ def clean_inline(raw: str, is_tc: bool, footnotes_out: list[str] | None = None) 
     rich = INLINE_QS_RE.sub(r"<<\1>>", rich)
     rich = INLINE_FV_RE.sub(r"\1", rich)
     rich = INLINE_ADD_RE.sub(r"[[\1]]", rich)
-    rich = re.sub(r"\s*(\{\{|\[\[)", r"\1", rich)
-    rich = re.sub(r"(\}\}|\]\])\s+", r"\1", rich)
-    rich = re.sub(r"\s+", " ", rich).strip()
+    # Remove any stray upstream asterisks left over from broken USFM tags (e.g. EST 2:20, 7:2 TC)
+    rich = rich.replace("*", "")
+    rich = normalize_rich_lines(rich)
 
-    # Plain text conversion (strip [f:N] and inline wrappers, keep inner text)
-    plain = re.sub(r"\[f:\d+\]", "", s_with_fn_tokens)
-    plain = INLINE_PN_RE.sub(r"\1", plain)
-    plain = INLINE_QS_RE.sub(r"\1", plain)
-    plain = INLINE_FV_RE.sub(r"\1", plain)
-    plain = INLINE_ADD_RE.sub(r"\1", plain)
-    plain = re.sub(r"\s+", "", plain).strip() if not re.search(r"[A-Za-z0-9]", plain) else re.sub(r"\s+", " ", plain).strip()
-
+    plain = rich_to_plain(rich)
     return plain, rich
 
 
@@ -231,6 +249,8 @@ def parse_book_usfm(usfm_text: str, is_tc: bool) -> dict:
     in_poetry = False
     pending_cross_ref = None
     pending_speaker = None
+    pending_prefix = ""
+    OPEN_ONLY_PUNCT = set("（(「『“‘《〈【")
 
     for raw_line in usfm_text.splitlines():
         line = raw_line.strip()
@@ -285,6 +305,7 @@ def parse_book_usfm(usfm_text: str, is_tc: bool) -> dict:
             in_poetry = False
             pending_cross_ref = None
             pending_speaker = None
+            pending_prefix = ""
         elif tag == "d":
             p_sup, _ = clean_inline(arg, is_tc, None)
             if cur_ch is not None and p_sup:
@@ -292,11 +313,15 @@ def parse_book_usfm(usfm_text: str, is_tc: bool) -> dict:
         elif tag in ("p", "m"):
             pending_para = True
             in_poetry = False
-            if arg and cur_verse is not None:
-                p_txt, r_txt = clean_inline(arg, is_tc, cur_verse["footnotes"])
-                if p_txt:
-                    cur_verse["text"] += " " + p_txt
-                    cur_verse["rich"] += "\n" + r_txt
+            if arg:
+                stripped_arg = arg.replace("\u3000", "").strip()
+                if stripped_arg and all(c in OPEN_ONLY_PUNCT for c in stripped_arg):
+                    pending_prefix += stripped_arg
+                elif cur_verse is not None:
+                    p_txt, r_txt = clean_inline(arg, is_tc, cur_verse["footnotes"])
+                    if p_txt:
+                        cur_verse["rich"] = normalize_rich_lines(cur_verse["rich"] + "\n" + r_txt)
+                        cur_verse["text"] = rich_to_plain(cur_verse["rich"])
         elif tag == "b":
             pending_stanza = True
         elif tag == "r":
@@ -309,21 +334,29 @@ def parse_book_usfm(usfm_text: str, is_tc: bool) -> dict:
                 pending_speaker = p_sp
         elif tag == "q1":
             in_poetry = True
-            if arg and cur_verse is not None:
-                p_txt, r_txt = clean_inline(arg, is_tc, cur_verse["footnotes"])
-                if p_txt:
-                    cur_verse["text"] += " " + p_txt
-                    cur_verse["rich"] += "\n" + r_txt
+            if arg:
+                stripped_arg = arg.replace("\u3000", "").strip()
+                if stripped_arg and all(c in OPEN_ONLY_PUNCT for c in stripped_arg):
+                    pending_prefix += stripped_arg
+                elif cur_verse is not None:
+                    p_txt, r_txt = clean_inline(arg, is_tc, cur_verse["footnotes"])
+                    if p_txt:
+                        cur_verse["rich"] = normalize_rich_lines(cur_verse["rich"] + "\n" + r_txt)
+                        cur_verse["text"] = rich_to_plain(cur_verse["rich"])
         elif tag == "v":
-            mv = re.match(r"^(\d+)\s*(.*)$", arg)
+            mv = re.match(r"^(\d+)(?:-(\d+))?\s*(.*)$", arg)
             if not mv:
                 raise ValueError(f"Unexpected \\v format: {line}")
             v_num = int(mv.group(1))
-            v_body = mv.group(2).strip()
+            v_end = mv.group(2)
+            v_label = f"{v_num}-{v_end}" if v_end else str(v_num)
+            v_body = (pending_prefix + mv.group(3).strip()) if pending_prefix else mv.group(3).strip()
+            pending_prefix = ""
             fns = []
             p_txt, r_txt = clean_inline(v_body, is_tc, fns)
             cur_verse = {
                 "verse": v_num,
+                "verse_label": v_label,
                 "text": p_txt,
                 "rich": r_txt,
                 "is_paragraph_start": 1 if pending_para else 0,
@@ -340,6 +373,22 @@ def parse_book_usfm(usfm_text: str, is_tc: bool) -> dict:
             pending_speaker = None
         else:
             raise ValueError(f"Unhandled USFM tag '\\{tag}' in line: {line}")
+
+    # Post-pass: move any dangling trailing opening bracket/quote (e.g. （ 「 『) from verse N-1 to start of verse N
+    MOVE_OPEN_PUNCT = ("（", "「", "『")
+    for ch in chapters.values():
+        vs_list = ch["verses"]
+        for i in range(len(vs_list) - 1):
+            moved = ""
+            r_prev = vs_list[i]["rich"].rstrip()
+            while r_prev and r_prev[-1] in MOVE_OPEN_PUNCT:
+                moved = r_prev[-1] + moved
+                r_prev = r_prev[:-1].rstrip()
+            if moved:
+                vs_list[i]["rich"] = normalize_rich_lines(r_prev)
+                vs_list[i]["text"] = rich_to_plain(vs_list[i]["rich"])
+                vs_list[i + 1]["rich"] = normalize_rich_lines(moved + vs_list[i + 1]["rich"])
+                vs_list[i + 1]["text"] = rich_to_plain(vs_list[i + 1]["rich"])
 
     return {"name": book_name, "chapters": chapters}
 
@@ -387,8 +436,8 @@ def main():
                 fixed_rich_sc, n_fix = repair_dropped_sc_from_tc(vs["rich"], vt["rich"])
                 if n_fix > 0:
                     total_repaired_chars += n_fix
-                    vs["rich"] = fixed_rich_sc
-                    vs["text"] = rich_to_plain(fixed_rich_sc)
+                    vs["rich"] = normalize_rich_lines(fixed_rich_sc)
+                    vs["text"] = rich_to_plain(vs["rich"])
                 if vs["footnotes"] and vt["footnotes"] and len(vs["footnotes"]) == len(vt["footnotes"]):
                     new_fns = []
                     for f_s, f_t in zip(vs["footnotes"], vt["footnotes"]):
@@ -397,20 +446,53 @@ def main():
                         new_fns.append(f_fixed)
                     vs["footnotes"] = new_fns
 
-                # Sanity checks
+                # Surgical fixes for 4 upstream eBible.org missing paired brackets/quotes
+                vnum = vs["verse"]
+                if code == "DEU" and ch_num == 10 and vnum == 9:
+                    if vs["rich"].endswith("应许他的。") and not vs["rich"].endswith("。）"):
+                        vs["rich"] = vs["rich"] + "）"
+                        vs["text"] = rich_to_plain(vs["rich"])
+                elif code == "NUM" and ch_num == 11 and vnum == 7:
+                    if not vs["rich"].startswith("（"):
+                        vs["rich"] = "（" + vs["rich"]
+                        vs["text"] = rich_to_plain(vs["rich"])
+                    if not vt["rich"].startswith("（"):
+                        vt["rich"] = "（" + vt["rich"]
+                        vt["text"] = rich_to_plain(vt["rich"])
+                elif code == "MAT" and ch_num == 20 and vnum == 8:
+                    if vs["rich"].endswith("为止。") and not vs["rich"].endswith("。』"):
+                        vs["rich"] = vs["rich"] + "』"
+                        vs["text"] = rich_to_plain(vs["rich"])
+                elif code == "JHN" and ch_num == 4 and vnum == 24:
+                    if vs["rich"].endswith("拜他。") and not vs["rich"].endswith("。」"):
+                        vs["rich"] = vs["rich"] + "」"
+                        vs["text"] = rich_to_plain(vs["rich"])
+
+                # Strict per-verse quality assertions
                 all_fields = [vs["text"], vs["rich"], vt["text"], vt["rich"]] + vs["footnotes"] + vt["footnotes"]
                 for field in all_fields:
                     if "\u3000" in field:
                         u3000_left += 1
                     m_res = RESIDUAL_TAG_RE.search(field)
                     if m_res:
-                        residual_tags.append(f"{code} {ch_num}:{vs['verse']} -> {m_res.group(0)}")
+                        residual_tags.append(f"{code} {ch_num}:{vnum} -> {m_res.group(0)}")
+                    assert "*" not in field, f"Residual '*' in {code} {ch_num}:{vnum}: {field}"
+                    assert "......" not in field, f"ASCII ellipsis in {code} {ch_num}:{vnum}: {field}"
+                    assert "\ufffd" not in field, f"Replacement char in {code} {ch_num}:{vnum}: {field}"
+                for lang_tag, rich_val, fns_val in [("SC", vs["rich"], vs["footnotes"]), ("TC", vt["rich"], vt["footnotes"])]:
+                    assert not re.match(r"^-\d+", rich_val), f"Leaked merged prefix in {code} {ch_num}:{vnum} ({lang_tag}): {rich_val}"
+                    assert rich_val[-1] not in "（(「『“‘《〈【", f"Trailing open punct in {code} {ch_num}:{vnum} ({lang_tag}): {rich_val}"
+                    assert rich_val[0] not in "）)」』”’》〉】", f"Leading close punct in {code} {ch_num}:{vnum} ({lang_tag}): {rich_val}"
+                    assert " " not in rich_val, f"Stray space in {code} {ch_num}:{vnum} ({lang_tag}): {rich_val!r}"
+                    refs_in_rich = re.findall(r"\[f:(\d+)\]", rich_val)
+                    assert len(refs_in_rich) == len(fns_val), f"Footnote count mismatch in {code} {ch_num}:{vnum} ({lang_tag})"
                 if "上帝" in vt["text"] or "上帝" in vt["rich"]:
                     shangdi_tc_left += 1
 
                 total_footnotes += len(vs["footnotes"])
                 merged_verses.append({
                     "verse": vs["verse"],
+                    "verse_label": vs["verse_label"],
                     "text_sc": vs["text"],
                     "text_tc": vt["text"],
                     "rich_sc": vs["rich"],
@@ -426,6 +508,16 @@ def main():
                     "footnotes_tc": vt["footnotes"] if vt["footnotes"] else None,
                 })
                 total_verses += 1
+
+            # Strict chapter-level parenthesis balance assertion (SC & TC)
+            ch_sc_all = "".join(v["rich_sc"] for v in merged_verses)
+            ch_tc_all = "".join(v["rich_tc"] for v in merged_verses)
+            assert ch_sc_all.count("（") == ch_sc_all.count("）"), (
+                f"Unbalanced SC parens in {code} {ch_num}: ({ch_sc_all.count('（')} vs {ch_sc_all.count('）')})"
+            )
+            assert ch_tc_all.count("（") == ch_tc_all.count("）"), (
+                f"Unbalanced TC parens in {code} {ch_num}: ({ch_tc_all.count('（')} vs {ch_tc_all.count('）')})"
+            )
 
             merged_chapters.append({
                 "chapter": ch_num,
