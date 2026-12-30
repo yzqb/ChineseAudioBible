@@ -151,6 +151,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -1496,56 +1497,47 @@ private fun FloatingAudioPlayerDock(
                     animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
                 ) { it / 2 }
         ) {
-            Surface(
-                shape = CircleShape,
-                color = scrubPillBg,
-                tonalElevation = 6.dp,
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .padding(bottom = 12.dp)
-                    .animateContentSize(MaterialTheme.motionScheme.fastSpatialSpec())
+            Box(
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = scrubPillBg,
+                    tonalElevation = 4.dp,
+                    shadowElevation = 3.dp
                 ) {
-                    if (isScrubCancelled) {
-                        Icon(
-                            Icons.Rounded.Close,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (isTraditional) "放開取消" else "松开取消",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    } else {
-                        Text(
-                            text = formatDurationMs(scrubPreviewMs),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "·",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        )
-                        Icon(
-                            Icons.Rounded.ArrowUpward,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "上滑取消",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isScrubCancelled) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (isTraditional) "放開取消跳轉" else "松开取消跳转",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.ArrowUpward,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (isTraditional) "上滑取消跳轉" else "上滑取消跳转",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -1565,136 +1557,153 @@ private fun FloatingAudioPlayerDock(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
-                // Row 1: Timeline on left; compact "回到播放位置" pill centered in blank space; Speed & Timer pills on right
-                Row(
+                // Row 1: Timeline on left; "回到播放位置" truly centered on dock midline; Speed & Timer on right
+                Layout(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${formatDurationMs(displayedPosMs)} / ${formatDurationMs(activeDurMs)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isScrubbing && !isScrubCancelled) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        fontWeight = if (isScrubbing && !isScrubCancelled) FontWeight.SemiBold else FontWeight.Normal
-                    )
-
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = showJumpToActive && !isScrubbing,
-                        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleIn(
-                            initialScale = 0.85f,
-                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
-                        ),
-                        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(
-                            targetScale = 0.85f,
-                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                    content = {
+                        Text(
+                            text = "${formatDurationMs(displayedPosMs)} / ${formatDurationMs(activeDurMs)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isScrubbing && !isScrubCancelled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = if (isScrubbing && !isScrubCancelled) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false
                         )
-                    ) {
-                        Surface(
-                            onClick = onJumpToActive,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
+
+                        Box(contentAlignment = Alignment.Center) {
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showJumpToActive && !isScrubbing,
+                                enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleIn(
+                                    initialScale = 0.85f,
+                                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                                ),
+                                exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(
+                                    targetScale = 0.85f,
+                                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                                )
                             ) {
-                                Icon(
-                                    Icons.Rounded.MyLocation,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(Modifier.width(3.dp))
-                                Text(
-                                    text = "回到播放位置",
-                                    fontSize = 11.sp,
-                                    lineHeight = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Surface(
+                                    onClick = onJumpToActive,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.MyLocation,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(Modifier.width(3.dp))
+                                        Text(
+                                            text = "回到播放位置",
+                                            fontSize = 11.sp,
+                                            lineHeight = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val speedDesc = if (isTraditional) {
-                        "調整播放倍速，目前 ${trimSpeed(playback.playbackSpeed)} 倍"
-                    } else {
-                        "调整播放倍速，当前 ${trimSpeed(playback.playbackSpeed)} 倍"
-                    }
-                    Surface(
-                        onClick = onOpenSpeed,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.semantics {
-                            role = Role.Button
-                            contentDescription = speedDesc
-                        }
-                    ) {
-                        Text(
-                            text = "${trimSpeed(playback.playbackSpeed)}x",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-
-                    val sleepActive = playback.sleepMode != SleepTimerMode.Off
-                    Surface(
-                        onClick = onOpenSleepTimer,
-                        shape = CircleShape,
-                        color = if (sleepActive) {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        }
-                    ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                Icons.Rounded.Timer,
-                                contentDescription = if (isTraditional) "睡眠定時" else "睡眠定时",
-                                modifier = Modifier.size(15.dp),
-                                tint = if (sleepActive) {
-                                    MaterialTheme.colorScheme.onTertiaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
+                            val speedDesc = if (isTraditional) {
+                                "調整播放倍速，目前 ${trimSpeed(playback.playbackSpeed)} 倍"
+                            } else {
+                                "调整播放倍速，当前 ${trimSpeed(playback.playbackSpeed)} 倍"
+                            }
+                            Surface(
+                                onClick = onOpenSpeed,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.semantics {
+                                    role = Role.Button
+                                    contentDescription = speedDesc
                                 }
-                            )
-                            if (sleepActive) {
-                                Spacer(Modifier.width(4.dp))
+                            ) {
                                 Text(
-                                    text = when (playback.sleepMode) {
-                                        SleepTimerMode.EndOfChapter -> "播完本章"
-                                        is SleepTimerMode.Minutes -> formatDurationMs(playback.sleepRemainingMs)
-                                        SleepTimerMode.Off -> ""
-                                    },
+                                    text = "${trimSpeed(playback.playbackSpeed)}x",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
+                            }
+
+                            val sleepActive = playback.sleepMode != SleepTimerMode.Off
+                            Surface(
+                                onClick = onOpenSleepTimer,
+                                shape = CircleShape,
+                                color = if (sleepActive) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Timer,
+                                        contentDescription = if (isTraditional) "睡眠定時" else "睡眠定时",
+                                        modifier = Modifier.size(15.dp),
+                                        tint = if (sleepActive) {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                    if (sleepActive) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = when (playback.sleepMode) {
+                                                SleepTimerMode.EndOfChapter -> "播完本章"
+                                                is SleepTimerMode.Minutes -> formatDurationMs(playback.sleepRemainingMs)
+                                                SleepTimerMode.Off -> ""
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
+                ) { measurables, constraints ->
+                    val loose = constraints.copy(minWidth = 0, minHeight = 0)
+                    val left = measurables[0].measure(loose)
+                    val right = measurables[2].measure(loose)
+                    val gapPx = 6.dp.roundToPx()
+                    val availCenterW = (constraints.maxWidth - left.width - right.width - gapPx * 2).coerceAtLeast(0)
+                    val center = measurables[1].measure(loose.copy(maxWidth = availCenterW))
+                    val rowHeight = maxOf(left.height, center.height, right.height)
+                    layout(constraints.maxWidth, rowHeight) {
+                        left.placeRelative(0, (rowHeight - left.height) / 2)
+                        right.placeRelative(constraints.maxWidth - right.width, (rowHeight - right.height) / 2)
+                        if (center.width > 0) {
+                            val minX = left.width + gapPx
+                            val maxX = (constraints.maxWidth - right.width - gapPx - center.width).coerceAtLeast(minX)
+                            val centeredX = ((constraints.maxWidth - center.width) / 2).coerceIn(minX, maxX)
+                            center.placeRelative(centeredX, (rowHeight - center.height) / 2)
+                        }
+                    }
                 }
-            }
 
             // Row 2: Material 3 Expressive Wavy Scrubber (drag-to-scrub, no tap-to-seek, drag-up-to-cancel)
             WavyMediaScrubber(
@@ -2677,19 +2686,21 @@ private fun ExpressivePullChapterIndicator(
             .clipToBounds(),
         contentAlignment = Alignment.Center
     ) {
-        Surface(
-            shape = CircleShape,
-            color = pillBg,
-            tonalElevation = 4.dp,
-            shadowElevation = 4.dp,
+        Box(
             modifier = Modifier
-                .padding(horizontal = 20.dp)
                 .graphicsLayer {
                     alpha = revealAlpha
                     scaleX = pillScale
                     scaleY = pillScale
                 }
+                .padding(horizontal = 20.dp, vertical = 6.dp)
         ) {
+            Surface(
+                shape = CircleShape,
+                color = pillBg,
+                tonalElevation = 4.dp,
+                shadowElevation = 3.dp
+            ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(
@@ -2814,6 +2825,7 @@ private fun ExpressivePullChapterIndicator(
                         )
                     }
                 }
+            }
             }
         }
     }
