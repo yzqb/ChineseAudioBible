@@ -35,7 +35,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
@@ -227,7 +226,8 @@ fun BookmarksScreen(
                         val dismissState = rememberSwipeToDismissBoxState(
                             positionalThreshold = { totalDistance -> totalDistance * 0.35f }
                         )
-                        val isArmed = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
+                        val isArmed = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart ||
+                            dismissState.targetValue == SwipeToDismissBoxValue.StartToEnd
 
                         LaunchedEffect(isArmed) {
                             if (isArmed) {
@@ -266,10 +266,12 @@ fun BookmarksScreen(
 
                         SwipeToDismissBox(
                             state = dismissState,
-                            enableDismissFromStartToEnd = false,
+                            enableDismissFromStartToEnd = true,
                             enableDismissFromEndToStart = true,
                             onDismiss = { direction ->
-                                if (direction == SwipeToDismissBoxValue.EndToStart) {
+                                if (direction == SwipeToDismissBoxValue.EndToStart ||
+                                    direction == SwipeToDismissBoxValue.StartToEnd
+                                ) {
                                     viewModel.removeBookmark(item.id)
                                     scope.launch {
                                         snackbarHostState.currentSnackbarData?.dismiss()
@@ -290,13 +292,17 @@ fun BookmarksScreen(
                                 fadeOutSpec = effectsSpec
                             ),
                             backgroundContent = {
+                                val contentAlignment = when (dismissState.dismissDirection) {
+                                    SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                                    else -> Alignment.CenterEnd
+                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(bgColor)
                                         .padding(horizontal = 22.dp),
-                                    contentAlignment = Alignment.CenterEnd
+                                    contentAlignment = contentAlignment
                                 ) {
                                     Icon(
                                         Icons.Rounded.DeleteOutline,

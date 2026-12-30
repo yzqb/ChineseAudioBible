@@ -23,9 +23,12 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,6 +94,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -112,6 +116,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -127,12 +132,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -146,6 +154,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -163,11 +172,13 @@ import io.github.yzqb.chineseaudiobible.ui.components.JustifiedScriptureText
 import io.github.yzqb.chineseaudiobible.ui.components.SwipeableSnackbarHost
 import io.github.yzqb.chineseaudiobible.ui.components.WavyMediaScrubber
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 import kotlin.math.round
 import kotlin.math.roundToInt
 
@@ -242,8 +253,54 @@ fun ReaderScreen(
         viewModel.returnToPreviousJumpOrigin()
     }
 
-    // Auto-hide bottom player dock when paused and scrolling down through scripture
+    val topAppBarScrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
+
+    LaunchedEffect(readerState.currentBook?.id, readerState.currentChapter) {
+        topAppBarScrollBehavior.state.heightOffset = 0f
+    }
+
+    // Boundary pull-to-chapter physics state (synchronous drag tracking + M3 spring rebound)
     val density = LocalDensity.current
+    val maxVisualPullPx = with(density) { 98.dp.toPx() }
+    val triggerVisualPx = with(density) { 62.dp.toPx() }
+    val pullDampK = maxVisualPullPx * 0.85f
+    fun dampedPull(raw: Float): Float {
+        if (raw == 0f) return 0f
+        val sign = if (raw > 0f) 1f else -1f
+        val absRaw = abs(raw)
+        return sign * maxVisualPullPx * (absRaw / (absRaw + pullDampK))
+    }
+
+    var gestureCanPullTop by remember { mutableStateOf(false) }
+    var gestureCanPullBottom by remember { mutableStateOf(false) }
+    var rawPullPx by remember { mutableFloatStateOf(0f) }
+    var pullOffsetPx by remember { mutableFloatStateOf(0f) }
+    var pullHapticArmed by remember { mutableStateOf(false) }
+    var pullReboundJob by remember { mutableStateOf<Job?>(null) }
+
+    // Directional chapter entrance animation triggered by pull-to-chapter
+    var pendingSlideDirection by remember { mutableIntStateOf(0) }
+    val chapterEntranceOffset = remember { Animatable(0f) }
+    val chapterEntranceAlpha = remember { Animatable(1f) }
+    val slideDistancePx = with(density) { 36.dp.toPx() }
+    val fastSpatialFloat = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    val fastEffectsFloat = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+
+    LaunchedEffect(readerState.currentBook?.id, readerState.currentChapter) {
+        val dir = pendingSlideDirection
+        if (dir != 0) {
+            pendingSlideDirection = 0
+            chapterEntranceOffset.snapTo(dir * slideDistancePx)
+            chapterEntranceAlpha.snapTo(0.35f)
+            launch { chapterEntranceOffset.animateTo(0f, animationSpec = fastSpatialFloat) }
+            launch { chapterEntranceAlpha.animateTo(1f, animationSpec = fastEffectsFloat) }
+        }
+    }
+
+    val prevTargetState by rememberUpdatedState(prevChapterTarget)
+    val nextTargetState by rememberUpdatedState(nextChapterTarget)
+
+    // Auto-hide bottom player dock when paused and scrolling down through scripture
     var isPlayerDockVisible by remember { mutableStateOf(true) }
     val isPlayingState by rememberUpdatedState(playback.isPlaying)
     val hideThresholdPx = with(density) { 28.dp.toPx() }
@@ -256,6 +313,7 @@ fun ReaderScreen(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
+                if (abs(pullOffsetPx) > 0.5f) return Offset.Zero
                 if (isPlayingState) {
                     scrollAccum = 0f
                     if (!isPlayerDockVisible) isPlayerDockVisible = true
@@ -311,32 +369,44 @@ fun ReaderScreen(
         }
     }
 
-    // Boundary overscroll pull-to-chapter (only activates when a new drag starts at the top or bottom)
-    var dragStartedAtTop by remember { mutableStateOf(false) }
-    var dragStartedAtBottom by remember { mutableStateOf(false) }
-    var topPullPx by remember { mutableFloatStateOf(0f) }
-    var bottomPullPx by remember { mutableFloatStateOf(0f) }
-    var pullHapticFired by remember { mutableStateOf(false) }
-    val pullThresholdPx = with(density) { 76.dp.toPx() }
-    val maxPullPx = with(density) { 128.dp.toPx() }
-    val prevTargetState by rememberUpdatedState(prevChapterTarget)
-    val nextTargetState by rememberUpdatedState(nextChapterTarget)
-
-    val overscrollChapterConnection = remember(pullThresholdPx, maxPullPx) {
+    val overscrollChapterConnection = remember(maxVisualPullPx, triggerVisualPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
-                if (topPullPx > 0f && available.y < 0f) {
-                    val consume = available.y.coerceAtLeast(-topPullPx / 0.45f)
-                    topPullPx = (topPullPx + consume * 0.45f).coerceAtLeast(0f)
-                    if (topPullPx < pullThresholdPx) pullHapticFired = false
-                    return Offset(0f, consume)
+                // Reverse drag while pulling down at top -> smoothly push back toward 0
+                if (rawPullPx > 0f && available.y < 0f) {
+                    val consumedY = available.y.coerceAtLeast(-rawPullPx)
+                    rawPullPx = (rawPullPx + consumedY).coerceAtLeast(0f)
+                    pullOffsetPx = dampedPull(rawPullPx)
+                    if (pullOffsetPx < triggerVisualPx * 0.85f) pullHapticArmed = false
+                    return Offset(0f, consumedY)
                 }
-                if (bottomPullPx > 0f && available.y > 0f) {
-                    val consume = available.y.coerceAtMost(bottomPullPx / 0.45f)
-                    bottomPullPx = (bottomPullPx - consume * 0.45f).coerceAtLeast(0f)
-                    if (bottomPullPx < pullThresholdPx) pullHapticFired = false
-                    return Offset(0f, consume)
+                // Reverse drag while pulling up at bottom -> smoothly push back toward 0
+                if (rawPullPx < 0f && available.y > 0f) {
+                    val consumedY = available.y.coerceAtMost(-rawPullPx)
+                    rawPullPx = (rawPullPx + consumedY).coerceAtMost(0f)
+                    pullOffsetPx = dampedPull(rawPullPx)
+                    if (abs(pullOffsetPx) < triggerVisualPx * 0.85f) pullHapticArmed = false
+                    return Offset(0f, consumedY)
+                }
+                // Continue pulling in the active pull direction directly before parent consumes
+                if (rawPullPx > 0f && available.y > 0f && prevTargetState != null) {
+                    rawPullPx += available.y
+                    pullOffsetPx = dampedPull(rawPullPx)
+                    if (pullOffsetPx >= triggerVisualPx && !pullHapticArmed) {
+                        pullHapticArmed = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    return Offset(0f, available.y)
+                }
+                if (rawPullPx < 0f && available.y < 0f && nextTargetState != null) {
+                    rawPullPx += available.y
+                    pullOffsetPx = dampedPull(rawPullPx)
+                    if (abs(pullOffsetPx) >= triggerVisualPx && !pullHapticArmed) {
+                        pullHapticArmed = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
@@ -347,48 +417,43 @@ fun ReaderScreen(
                 source: NestedScrollSource
             ): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
-                if (available.y > 0f && dragStartedAtTop && !listState.canScrollBackward && prevTargetState != null) {
-                    topPullPx = (topPullPx + available.y * 0.45f).coerceAtMost(maxPullPx)
-                    if (topPullPx >= pullThresholdPx && !pullHapticFired) {
-                        pullHapticFired = true
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                // If normal scrolling happened during this gesture, lock out boundary pull until next touch-down
+                if (abs(consumed.y) > 0.5f && rawPullPx == 0f) {
+                    gestureCanPullTop = false
+                    gestureCanPullBottom = false
+                    return Offset.Zero
+                }
+                if (available.y > 0f && gestureCanPullTop && !listState.canScrollBackward && prevTargetState != null) {
+                    rawPullPx += available.y
+                    pullOffsetPx = dampedPull(rawPullPx)
+                    if (pullOffsetPx >= triggerVisualPx && !pullHapticArmed) {
+                        pullHapticArmed = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
                     return Offset(0f, available.y)
                 }
-                if (available.y < 0f && dragStartedAtBottom && !listState.canScrollForward && nextTargetState != null) {
-                    bottomPullPx = (bottomPullPx + (-available.y) * 0.45f).coerceAtMost(maxPullPx)
-                    if (bottomPullPx >= pullThresholdPx && !pullHapticFired) {
-                        pullHapticFired = true
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (available.y < 0f && gestureCanPullBottom && !listState.canScrollForward && nextTargetState != null) {
+                    rawPullPx += available.y
+                    pullOffsetPx = dampedPull(rawPullPx)
+                    if (abs(pullOffsetPx) >= triggerVisualPx && !pullHapticArmed) {
+                        pullHapticArmed = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                // Absorb fling velocity whenever boundary pull was active so the list does not jitter
+                return if (abs(pullOffsetPx) > 0.5f) available else Velocity.Zero
+            }
         }
     }
 
     LaunchedEffect(isDragged) {
-        if (isDragged) {
-            dragStartedAtTop = !listState.canScrollBackward
-            dragStartedAtBottom = !listState.canScrollForward
-            pullHapticFired = false
-            if (isPlayingCurrentChapter) {
-                autoScrollPausedByDrag = true
-            }
-        } else {
-            val triggerPrev = topPullPx >= pullThresholdPx && prevChapterTarget != null
-            val triggerNext = bottomPullPx >= pullThresholdPx && nextChapterTarget != null
-            topPullPx = 0f
-            bottomPullPx = 0f
-            dragStartedAtTop = false
-            dragStartedAtBottom = false
-            pullHapticFired = false
-            if (triggerPrev) {
-                viewModel.goToPreviousChapter(syncAudio = false)
-            } else if (triggerNext) {
-                viewModel.goToNextChapter(syncAudio = false)
-            }
+        if (isDragged && isPlayingCurrentChapter) {
+            autoScrollPausedByDrag = true
         }
     }
 
@@ -496,12 +561,6 @@ fun ReaderScreen(
             val desiredTopOffset = (safeBottom * 0.20f).toInt()
             listState.animateScrollToItem(index = target, scrollOffset = -desiredTopOffset)
         }
-    }
-
-    val topAppBarScrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
-
-    LaunchedEffect(readerState.currentBook?.id, readerState.currentChapter) {
-        topAppBarScrollBehavior.state.heightOffset = 0f
     }
 
     Scaffold(
@@ -645,11 +704,72 @@ fun ReaderScreen(
                     }
                 }
 
-                LazyColumn(
-                    state = listState,
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .clipToBounds()
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                pullReboundJob?.cancel()
+                                pullReboundJob = null
+                                rawPullPx = 0f
+                                pullOffsetPx = 0f
+                                pullHapticArmed = false
+                                gestureCanPullTop = !listState.canScrollBackward &&
+                                    topAppBarScrollBehavior.state.heightOffset >= -1f &&
+                                    prevTargetState != null
+                                gestureCanPullBottom = !listState.canScrollForward &&
+                                    nextTargetState != null
+
+                                do {
+                                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                } while (event.changes.any { it.pressed })
+
+                                val finalVisual = pullOffsetPx
+                                val prevT = prevTargetState
+                                val nextT = nextTargetState
+                                rawPullPx = 0f
+                                gestureCanPullTop = false
+                                gestureCanPullBottom = false
+                                pullHapticArmed = false
+
+                                if (finalVisual >= triggerVisualPx && prevT != null) {
+                                    pendingSlideDirection = -1
+                                    pullOffsetPx = 0f
+                                    viewModel.goToPreviousChapter(syncAudio = false)
+                                } else if (finalVisual <= -triggerVisualPx && nextT != null) {
+                                    pendingSlideDirection = 1
+                                    pullOffsetPx = 0f
+                                    viewModel.goToNextChapter(syncAudio = false)
+                                } else if (abs(finalVisual) > 0.5f) {
+                                    pullReboundJob = scope.launch {
+                                        Animatable(finalVisual).animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        ) {
+                                            pullOffsetPx = value
+                                        }
+                                    }
+                                } else {
+                                    pullOffsetPx = 0f
+                                }
+                            }
+                        }
+                ) {
+                CompositionLocalProvider(LocalOverscrollFactory provides null) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationY = pullOffsetPx + chapterEntranceOffset.value
+                            alpha = chapterEntranceAlpha.value
+                        }
                         .nestedScroll(overscrollChapterConnection)
                         .nestedScroll(playerDockScrollConnection),
                     contentPadding = PaddingValues(
@@ -839,123 +959,48 @@ fun ReaderScreen(
                         }
                     }
                 }
-            }
-            }
-
-            // Boundary pull-to-chapter floating hints (M3 Expressive pills)
-            if (topPullPx > 4f && prevChapterTarget != null) {
-                val progress = (topPullPx / pullThresholdPx).coerceIn(0f, 1f)
-                val ready = progress >= 1f
-                Surface(
-                    shape = CircleShape,
-                    color = if (ready) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    tonalElevation = 4.dp,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 12.dp)
-                        .graphicsLayer {
-                            alpha = (progress * 1.4f).coerceIn(0f, 1f)
-                            val s = 0.88f + 0.12f * progress
-                            scaleX = s
-                            scaleY = s
-                            translationY = (topPullPx * 0.25f).coerceAtMost(24f)
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Rounded.ArrowDownward,
-                            contentDescription = null,
-                            tint = if (ready) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (ready) {
-                                if (isTc) "放開進入 ${prevChapterTarget.label}" else "松手进入 ${prevChapterTarget.label}"
-                            } else {
-                                if (isTc) "下拉進入 ${prevChapterTarget.label}" else "下拉进入 ${prevChapterTarget.label}"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = if (ready) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
                 }
-            }
-
-            if (bottomPullPx > 4f && nextChapterTarget != null) {
-                val progress = (bottomPullPx / pullThresholdPx).coerceIn(0f, 1f)
-                val ready = progress >= 1f
-                val dockClearanceDp = with(density) {
-                    if (isPlayerDockVisible) playerDockHeightPx.toDp() + 12.dp else 20.dp
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = if (ready) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    tonalElevation = 4.dp,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = dockClearanceDp)
-                        .graphicsLayer {
-                            alpha = (progress * 1.4f).coerceIn(0f, 1f)
-                            val s = 0.88f + 0.12f * progress
-                            scaleX = s
-                            scaleY = s
-                            translationY = -(bottomPullPx * 0.25f).coerceAtMost(24f)
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Rounded.ArrowUpward,
-                            contentDescription = null,
-                            tint = if (ready) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (ready) {
-                                if (isTc) "放開進入 ${nextChapterTarget.label}" else "松手进入 ${nextChapterTarget.label}"
-                            } else {
-                                if (isTc) "上拉進入 ${nextChapterTarget.label}" else "上拉进入 ${nextChapterTarget.label}"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = if (ready) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
+
+                // Embedded top pull-to-previous-chapter gap indicator (zero overlap with scripture)
+                if (pullOffsetPx > 1f && prevChapterTarget != null) {
+                    val gapHeightDp = with(density) { pullOffsetPx.toDp() }
+                    val progress = (pullOffsetPx / triggerVisualPx).coerceIn(0f, 1f)
+                    PullChapterGapIndicator(
+                        target = prevChapterTarget,
+                        isTop = true,
+                        progress = progress,
+                        isReady = pullOffsetPx >= triggerVisualPx,
+                        isTraditional = isTc,
+                        gapHeightDp = gapHeightDp,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                    )
+                }
+
+                // Embedded bottom pull-to-next-chapter gap indicator (sits cleanly above player dock, below shifted footer)
+                if (pullOffsetPx < -1f && nextChapterTarget != null) {
+                    val absPull = -pullOffsetPx
+                    val gapHeightDp = with(density) { absPull.toDp() }
+                    val progress = (absPull / triggerVisualPx).coerceIn(0f, 1f)
+                    val dockClearanceDp = with(density) {
+                        if (isPlayerDockVisible) playerDockHeightPx.toDp() + 10.dp else 16.dp
                     }
+                    PullChapterGapIndicator(
+                        target = nextChapterTarget,
+                        isTop = false,
+                        progress = progress,
+                        isReady = absPull >= triggerVisualPx,
+                        isTraditional = isTc,
+                        gapHeightDp = gapHeightDp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = dockClearanceDp)
+                            .fillMaxWidth()
+                    )
+                }
                 }
             }
 
@@ -2353,6 +2398,176 @@ private fun formatDurationMs(ms: Long): String {
         "%02d:%02d:%02d".format(hrs, min, sec)
     } else {
         "%02d:%02d".format(min, sec)
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PullChapterGapIndicator(
+    target: AdjacentChapterTarget,
+    isTop: Boolean,
+    progress: Float,
+    isReady: Boolean,
+    isTraditional: Boolean,
+    gapHeightDp: Dp,
+    modifier: Modifier = Modifier
+) {
+    val badgeBg by animateColorAsState(
+        targetValue = if (isReady) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "pull_badge_bg"
+    )
+    val badgeFg by animateColorAsState(
+        targetValue = if (isReady) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "pull_badge_fg"
+    )
+    val hintColor by animateColorAsState(
+        targetValue = if (isReady) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "pull_hint_color"
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (isReady) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "pull_title_color"
+    )
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (isReady) 180f else 0f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "pull_arrow_rot"
+    )
+    val badgeScale by animateFloatAsState(
+        targetValue = if (isReady) 1.06f else (0.90f + 0.10f * progress),
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "pull_badge_scale"
+    )
+
+    val revealAlpha = ((gapHeightDp.value - 8f) / 28f).coerceIn(0f, 1f)
+
+    Box(
+        modifier = modifier
+            .height(gapHeightDp)
+            .clipToBounds()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f * revealAlpha)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isTop) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * revealAlpha),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 24.dp)
+            )
+        } else {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * revealAlpha),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 24.dp)
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .padding(horizontal = 24.dp)
+                .graphicsLayer { alpha = revealAlpha }
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .graphicsLayer {
+                        scaleX = badgeScale
+                        scaleY = badgeScale
+                    }
+                    .clip(CircleShape)
+                    .background(badgeBg)
+            ) {
+                Icon(
+                    imageVector = if (isTop) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
+                    contentDescription = null,
+                    tint = badgeFg,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer { rotationZ = arrowRotation }
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            if (!target.isCrossBook) {
+                val singleLineText = if (isTop) {
+                    if (isReady) {
+                        if (isTraditional) "放開返回${target.label}" else "松开返回${target.label}"
+                    } else {
+                        if (isTraditional) "繼續下拉返回${target.label}" else "继续下拉返回${target.label}"
+                    }
+                } else {
+                    if (isReady) {
+                        if (isTraditional) "放開進入${target.label}" else "松开进入${target.label}"
+                    } else {
+                        if (isTraditional) "繼續上拉進入${target.label}" else "继续上拉进入${target.label}"
+                    }
+                }
+                Text(
+                    text = singleLineText,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (isReady) FontWeight.SemiBold else FontWeight.Medium,
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                val actionHint = if (isTop) {
+                    if (isReady) {
+                        if (isTraditional) "放開返回" else "松开返回"
+                    } else {
+                        if (isTraditional) "繼續下拉返回" else "继续下拉返回"
+                    }
+                } else {
+                    if (isReady) {
+                        if (isTraditional) "放開進入" else "松开进入"
+                    } else {
+                        if (isTraditional) "繼續上拉進入" else "继续上拉进入"
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = actionHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = hintColor,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = target.label,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }
 
