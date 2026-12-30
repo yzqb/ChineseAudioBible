@@ -44,7 +44,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -120,10 +122,16 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -386,6 +394,8 @@ fun ReaderScreen(
             animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
             label = "reader_margin"
         )
+        val boxHorizPad = 8.dp
+        val listHorizPad = (animatedHorizontalMargin - boxHorizPad).coerceAtLeast(4.dp)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -456,8 +466,8 @@ fun ReaderScreen(
                         .fillMaxWidth()
                         .nestedScroll(playerDockScrollConnection),
                     contentPadding = PaddingValues(
-                        start = animatedHorizontalMargin,
-                        end = animatedHorizontalMargin,
+                        start = listHorizPad,
+                        end = listHorizPad,
                         top = 8.dp,
                         bottom = 186.dp
                     )
@@ -878,19 +888,68 @@ private fun VerseItemRow(
 
     val selahColor = MaterialTheme.colorScheme.tertiary
     val footnoteColor = MaterialTheme.colorScheme.primary
+    val verseNumColor = when {
+        isActive -> MaterialTheme.colorScheme.primary
+        isSearchHighlighted -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+    }
+    val bookmarkTint = MaterialTheme.colorScheme.tertiary
     val richStr = verse.rich(isTc)
 
     val annotated = remember(
+        verse.verse,
         richStr,
+        settings.fontSizeSp,
         settings.showProperNameUnderline,
+        isActive,
+        isSearchHighlighted,
+        isBookmarked,
         selahColor,
-        footnoteColor
+        footnoteColor,
+        verseNumColor
     ) {
-        RichScriptureParser.buildVerseAnnotatedString(
+        val body = RichScriptureParser.buildVerseAnnotatedString(
             rich = richStr,
             showProperNameUnderline = settings.showProperNameUnderline,
             selahColor = selahColor,
             footnoteColor = footnoteColor
+        )
+        buildAnnotatedString {
+            withStyle(
+                SpanStyle(
+                    fontSize = (settings.fontSizeSp * 0.62f).coerceIn(10f, 15f).sp,
+                    fontWeight = if (isActive || isSearchHighlighted) FontWeight.Bold else FontWeight.SemiBold,
+                    color = verseNumColor,
+                    baselineShift = BaselineShift(0.28f)
+                )
+            ) {
+                append("${verse.verse}")
+            }
+            if (isBookmarked) {
+                append(" ")
+                appendInlineContent("bookmark", "[★]")
+            }
+            append(" ")
+            append(body)
+        }
+    }
+
+    val inlineContent = remember(bookmarkTint) {
+        mapOf(
+            "bookmark" to InlineTextContent(
+                placeholder = Placeholder(
+                    width = 14.sp,
+                    height = 14.sp,
+                    placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
+                )
+            ) {
+                Icon(
+                    Icons.Rounded.Bookmark,
+                    contentDescription = null,
+                    tint = bookmarkTint,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         )
     }
 
@@ -908,7 +967,7 @@ private fun VerseItemRow(
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(start = 8.dp, bottom = 5.dp)
+                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 5.dp)
                     ) {
                         targets.forEach { target ->
                             Surface(
@@ -941,7 +1000,7 @@ private fun VerseItemRow(
                         text = xref,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                        modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
+                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp)
                     )
                 }
             }
@@ -952,11 +1011,11 @@ private fun VerseItemRow(
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.padding(start = 8.dp, bottom = 2.dp)
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 2.dp)
             )
         }
 
-        val innerHorizPad = if (settings.pageMargin == PageMarginSize.NARROW) 6.dp else 10.dp
+        val innerHorizPad = 8.dp
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -967,59 +1026,30 @@ private fun VerseItemRow(
                     onLongClick = onLongClick
                 )
                 .padding(
-                    start = if (verse.isPoetry) (innerHorizPad + 8.dp) else innerHorizPad,
+                    start = if (verse.isPoetry) (innerHorizPad + 10.dp) else innerHorizPad,
                     end = innerHorizPad,
                     top = 7.dp,
                     bottom = 7.dp
                 )
         ) {
-            Row(verticalAlignment = Alignment.Top) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .width(30.dp)
-                        .padding(top = 3.dp)
-                ) {
-                    Text(
-                        text = "${verse.verse}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isActive || isSearchHighlighted) FontWeight.Bold else FontWeight.Medium,
-                        color = when {
-                            isActive -> MaterialTheme.colorScheme.primary
-                            isSearchHighlighted -> MaterialTheme.colorScheme.tertiary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        }
-                    )
-                    if (isBookmarked) {
-                        Icon(
-                            Icons.Rounded.Bookmark,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .size(13.dp)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = annotated,
+                    inlineContent = inlineContent,
+                    fontSize = settings.fontSizeSp.sp,
+                    lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (verse.footnotes(isTc).isNotEmpty()) {
+                    TextButton(
+                        onClick = onOpenFootnotes,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text(
+                            text = if (isTc) "查看 ${verse.footnotes(isTc).size} 條腳註" else "查看 ${verse.footnotes(isTc).size} 条脚注",
+                            style = MaterialTheme.typography.labelMedium
                         )
-                    }
-                }
-                Spacer(Modifier.width(4.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = annotated,
-                        fontSize = settings.fontSizeSp.sp,
-                        lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (verse.footnotes(isTc).isNotEmpty()) {
-                        TextButton(
-                            onClick = onOpenFootnotes,
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                            modifier = Modifier.height(28.dp)
-                        ) {
-                            Text(
-                                text = if (isTc) "查看 ${verse.footnotes(isTc).size} 條腳註" else "查看 ${verse.footnotes(isTc).size} 条脚注",
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
                     }
                 }
             }

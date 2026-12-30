@@ -64,7 +64,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -304,18 +308,40 @@ fun SettingsScreen(
                         )
                         val selahColor = MaterialTheme.colorScheme.tertiary
                         val footnoteColor = MaterialTheme.colorScheme.primary
+                        val verseNumColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                         val sampleRich = if (isTc) {
-                            "起初，神創造天地。{{pn}}約書亞{{/pn}}在{{pn}}基遍{{/pn}}對{{pn}}以色列{{/pn}}人禱告，地是空虛混沌，淵面黑暗。"
+                            "{{示巴女王}}聽見{{所羅門}}的名聲，就來到{{耶路撒冷}}，要用難解的話試問{{所羅門}}；跟隨她的人甚多。"
                         } else {
-                            "起初，神创造天地。{{pn}}约书亚{{/pn}}在{{pn}}基遍{{/pn}}对{{pn}}以色列{{/pn}}人祷告，地是空虚混沌，渊面黑暗。"
+                            "{{示巴女王}}听见{{所罗门}}的名声，就来到{{耶路撒冷}}，要用难解的话试问{{所罗门}}；跟随她的人甚多。"
                         }
-                        val previewText = remember(sampleRich, settings.showProperNameUnderline, selahColor, footnoteColor) {
-                            RichScriptureParser.buildVerseAnnotatedString(
+                        val previewText = remember(
+                            sampleRich,
+                            settings.fontSizeSp,
+                            settings.showProperNameUnderline,
+                            selahColor,
+                            footnoteColor,
+                            verseNumColor
+                        ) {
+                            val body = RichScriptureParser.buildVerseAnnotatedString(
                                 rich = sampleRich,
                                 showProperNameUnderline = settings.showProperNameUnderline,
                                 selahColor = selahColor,
                                 footnoteColor = footnoteColor
                             )
+                            buildAnnotatedString {
+                                withStyle(
+                                    SpanStyle(
+                                        fontSize = (settings.fontSizeSp * 0.62f).coerceIn(10f, 15f).sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = verseNumColor,
+                                        baselineShift = BaselineShift(0.28f)
+                                    )
+                                ) {
+                                    append("1")
+                                }
+                                append(" ")
+                                append(body)
+                            }
                         }
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -341,7 +367,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (isTc) "經文字號" else "经文字号",
+                                text = if (isTc) "字號" else "字号",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
