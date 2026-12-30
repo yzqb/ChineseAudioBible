@@ -153,24 +153,24 @@ fun SearchScreen(
     val isCurrentBookScope = currentBook != null &&
         searchState.scope is SearchScope.ByBook &&
         (searchState.scope as SearchScope.ByBook).bookId == currentBook.id
-    val isOtScope = searchState.scope == SearchScope.ByTestament(Testament.OT)
-    val isNtScope = searchState.scope == SearchScope.ByTestament(Testament.NT)
     val isCustomSheetScope = when (val sc = searchState.scope) {
+        is SearchScope.ByTestament -> true
         is SearchScope.ByDivision -> true
         is SearchScope.ByBook -> !isCurrentBookScope
-        else -> false
+        SearchScope.All -> false
     }
+    val defaultScopeLabel = if (isTc) "篩選範圍" else "筛选范围"
     val scopeChipLabel = when (val sc = searchState.scope) {
+        is SearchScope.ByTestament -> sc.testament.label(isTc)
         is SearchScope.ByDivision -> sc.division.label(isTc)
         is SearchScope.ByBook -> {
             if (isCurrentBookScope) {
-                if (isTc) "書卷/分類" else "书卷/分类"
+                defaultScopeLabel
             } else {
-                books.firstOrNull { it.id == sc.bookId }?.name(isTc)
-                    ?: if (isTc) "書卷/分類" else "书卷/分类"
+                books.firstOrNull { it.id == sc.bookId }?.name(isTc) ?: defaultScopeLabel
             }
         }
-        else -> if (isTc) "書卷/分類" else "书卷/分类"
+        SearchScope.All -> defaultScopeLabel
     }
 
     Scaffold(
@@ -203,7 +203,7 @@ fun SearchScreen(
                     }
                 },
                 placeholder = {
-                    Text(if (isTc) "輸入關鍵字（空格分隔多詞）" else "输入关键词（空格分隔多词）")
+                    Text(if (isTc) "輸入關鍵字" else "输入关键词")
                 },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
@@ -272,32 +272,6 @@ fun SearchScreen(
                             }
                         )
                     }
-                }
-                item(key = "ot") {
-                    ExpressiveSearchFilterChip(
-                        selected = isOtScope,
-                        label = Testament.OT.label(isTc),
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            viewModel.updateSearchScope(
-                                if (isOtScope) SearchScope.All
-                                else SearchScope.ByTestament(Testament.OT)
-                            )
-                        }
-                    )
-                }
-                item(key = "nt") {
-                    ExpressiveSearchFilterChip(
-                        selected = isNtScope,
-                        label = Testament.NT.label(isTc),
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            viewModel.updateSearchScope(
-                                if (isNtScope) SearchScope.All
-                                else SearchScope.ByTestament(Testament.NT)
-                            )
-                        }
-                    )
                 }
                 item(key = "bookmarks_only") {
                     ExpressiveSearchFilterChip(
