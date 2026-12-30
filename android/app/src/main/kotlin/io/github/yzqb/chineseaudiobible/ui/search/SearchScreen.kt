@@ -1,6 +1,7 @@
 package io.github.yzqb.chineseaudiobible.ui.search
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,32 +11,49 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,7 +64,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
@@ -55,12 +77,18 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.yzqb.chineseaudiobible.data.db.tokenizeSearchQuery
+import io.github.yzqb.chineseaudiobible.data.db.verseKey
+import io.github.yzqb.chineseaudiobible.data.model.BibleDivision
+import io.github.yzqb.chineseaudiobible.data.model.Book
+import io.github.yzqb.chineseaudiobible.data.model.SearchScope
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
 import io.github.yzqb.chineseaudiobible.ui.components.ExpressiveConnectedButtonGroup
@@ -73,12 +101,22 @@ fun SearchScreen(
     onNavigateToVerse: (bookId: Int, chapter: Int, verse: Int) -> Unit
 ) {
     val searchState by viewModel.searchState.collectAsStateWithLifecycle()
+    val readerState by viewModel.readerState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val isTc = settings.isTraditional
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
+    var showScopeSheet by remember { mutableStateOf(false) }
+
+    val books = readerState.books
+    val currentBook = readerState.currentBook
+    val bookmarkedKeySet = remember(bookmarks) {
+        bookmarks.mapTo(HashSet()) { verseKey(it.bookId, it.chapter, it.verse) }
+    }
 
     // Select all existing query text with selection end at the end when re-entering SearchScreen
     var textFieldValue by remember {
@@ -107,6 +145,33 @@ fun SearchScreen(
         }
     }
 
+    val tokens = remember(searchState.query) {
+        tokenizeSearchQuery(searchState.query)
+    }
+
+    val isCurrentBookScope = currentBook != null &&
+        searchState.scope is SearchScope.ByBook &&
+        (searchState.scope as SearchScope.ByBook).bookId == currentBook.id
+    val isOtScope = searchState.scope == SearchScope.ByTestament(Testament.OT)
+    val isNtScope = searchState.scope == SearchScope.ByTestament(Testament.NT)
+    val isCustomSheetScope = when (val sc = searchState.scope) {
+        is SearchScope.ByDivision -> true
+        is SearchScope.ByBook -> !isCurrentBookScope
+        else -> false
+    }
+    val scopeChipLabel = when (val sc = searchState.scope) {
+        is SearchScope.ByDivision -> sc.division.label(isTc)
+        is SearchScope.ByBook -> {
+            if (isCurrentBookScope) {
+                if (isTc) "書卷/分類" else "书卷/分类"
+            } else {
+                books.firstOrNull { it.id == sc.bookId }?.name(isTc)
+                    ?: if (isTc) "書卷/分類" else "书卷/分类"
+            }
+        }
+        else -> if (isTc) "書卷/分類" else "书卷/分类"
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -127,7 +192,6 @@ fun SearchScreen(
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
                 .imePadding()
-                .padding(horizontal = 16.dp)
         ) {
             OutlinedTextField(
                 value = textFieldValue,
@@ -138,7 +202,7 @@ fun SearchScreen(
                     }
                 },
                 placeholder = {
-                    Text(if (isTc) "輸入關鍵字" else "输入关键词")
+                    Text(if (isTc) "輸入關鍵字（空格分隔多詞）" else "输入关键词（空格分隔多词）")
                 },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
@@ -169,20 +233,164 @@ fun SearchScreen(
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
                     .focusRequester(focusRequester)
             )
 
             Spacer(Modifier.height(10.dp))
 
-            ExpressiveConnectedButtonGroup(
-                options = listOf(
-                    null to "全部",
-                    Testament.OT to Testament.OT.label(isTc),
-                    Testament.NT to Testament.NT.label(isTc)
-                ),
-                selected = searchState.testamentFilter,
-                onSelect = { viewModel.updateSearchFilter(it) }
-            )
+            // Single horizontal M3 Expressive FilterChip row (no extra vertical footprint)
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                item(key = "scope_picker") {
+                    ExpressiveSearchFilterChip(
+                        selected = isCustomSheetScope,
+                        label = scopeChipLabel,
+                        hasDropdown = true,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            keyboardController?.hide()
+                            showScopeSheet = true
+                        }
+                    )
+                }
+                if (currentBook != null) {
+                    item(key = "current_book") {
+                        ExpressiveSearchFilterChip(
+                            selected = isCurrentBookScope,
+                            label = (if (isTc) "當前：" else "当前：") + currentBook.name(isTc),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.updateSearchScope(
+                                    if (isCurrentBookScope) SearchScope.All
+                                    else SearchScope.ByBook(currentBook.id)
+                                )
+                            }
+                        )
+                    }
+                }
+                item(key = "ot") {
+                    ExpressiveSearchFilterChip(
+                        selected = isOtScope,
+                        label = Testament.OT.label(isTc),
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.updateSearchScope(
+                                if (isOtScope) SearchScope.All
+                                else SearchScope.ByTestament(Testament.OT)
+                            )
+                        }
+                    )
+                }
+                item(key = "nt") {
+                    ExpressiveSearchFilterChip(
+                        selected = isNtScope,
+                        label = Testament.NT.label(isTc),
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.updateSearchScope(
+                                if (isNtScope) SearchScope.All
+                                else SearchScope.ByTestament(Testament.NT)
+                            )
+                        }
+                    )
+                }
+                item(key = "bookmarks_only") {
+                    ExpressiveSearchFilterChip(
+                        selected = searchState.bookmarksOnly,
+                        label = if (isTc) "僅書籤" else "仅书签",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.toggleSearchBookmarksOnly()
+                        }
+                    )
+                }
+                item(key = "include_footnotes") {
+                    ExpressiveSearchFilterChip(
+                        selected = searchState.includeFootnotes,
+                        label = if (isTc) "含腳註" else "含脚注",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.toggleSearchIncludeFootnotes()
+                        }
+                    )
+                }
+            }
+
+            // Live count & active filter summary bar
+            val showSummaryBar = (searchState.query.isNotBlank() && !searchState.isSearching) ||
+                searchState.hasActiveFilters
+            AnimatedVisibility(
+                visible = showSummaryBar,
+                enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+            ) {
+                val scopeSummaryLabel = describeScope(searchState.scope, books, isTc)
+                val summaryText = buildString {
+                    if (searchState.query.isNotBlank() && !searchState.isSearching) {
+                        if (scopeSummaryLabel != null) {
+                            append(if (isTc) "在「$scopeSummaryLabel」中找到 " else "在「$scopeSummaryLabel」中找到 ")
+                        } else {
+                            append(if (isTc) "共找到 " else "共找到 ")
+                        }
+                        append(searchState.totalCount)
+                        append(if (isTc) " 節" else " 节")
+                        if (searchState.totalCount > searchState.results.size && searchState.results.isNotEmpty()) {
+                            append(
+                                if (isTc) "（顯示前 ${searchState.results.size} 節）"
+                                else "（显示前 ${searchState.results.size} 节）"
+                            )
+                        }
+                        if (tokens.size > 1) {
+                            append(if (isTc) " · 空格多詞" else " · 空格多词")
+                        }
+                    } else if (searchState.hasActiveFilters) {
+                        val parts = buildList {
+                            if (scopeSummaryLabel != null) add(scopeSummaryLabel)
+                            if (searchState.bookmarksOnly) add(if (isTc) "僅書籤" else "仅书签")
+                            if (searchState.includeFootnotes) add(if (isTc) "含腳註" else "含脚注")
+                        }
+                        append((if (isTc) "已選篩選：" else "已选筛选：") + parts.joinToString(" · "))
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 8.dp, top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = summaryText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (searchState.hasActiveFilters) {
+                        TextButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                viewModel.clearSearchFilters()
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text(
+                                text = if (isTc) "清除篩選" else "清除筛选",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
 
             AnimatedVisibility(
                 visible = searchState.isSearching,
@@ -194,34 +402,70 @@ fun SearchScreen(
                 LinearWavyProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
 
             val itemSpatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
             val itemEffectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
 
             if (searchState.query.isNotBlank() && !searchState.isSearching && searchState.results.isEmpty()) {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = if (isTc) "未找到相關經文" else "未找到相关经文",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        val emptyMsg = when {
+                            searchState.bookmarksOnly && bookmarks.isEmpty() ->
+                                if (isTc) "目前尚無已收藏的書籤" else "当前暂无已收藏的书签"
+                            searchState.hasActiveFilters ->
+                                if (isTc) "目前篩選條件下未找到相關經文" else "当前筛选条件下未找到相关经文"
+                            else ->
+                                if (isTc) "未找到相關經文" else "未找到相关经文"
+                        }
+                        Text(
+                            text = emptyMsg,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        if (searchState.hasActiveFilters) {
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(onClick = { viewModel.clearSearchFilters() }) {
+                                Text(if (isTc) "清除篩選並搜尋全部" else "清除筛选并搜索全部")
+                            }
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding() + 24.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 24.dp
+                    ),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(
                         items = searchState.results,
                         key = { "${it.bookId}_${it.chapter}_${it.verse}" }
                     ) { item ->
+                        val isBookmarked = verseKey(item.bookId, item.chapter, item.verse) in bookmarkedKeySet
+                        val hitColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        val hitBg = MaterialTheme.colorScheme.primaryContainer
+                        val matchedFootnote = remember(item, tokens, searchState.includeFootnotes, isTc) {
+                            if (!searchState.includeFootnotes || tokens.isEmpty()) {
+                                null
+                            } else {
+                                item.footnotes(isTc).firstOrNull { note ->
+                                    tokens.any { tok -> note.contains(tok, ignoreCase = true) }
+                                }
+                            }
+                        }
+
                         Surface(
                             onClick = {
                                 keyboardController?.hide()
@@ -238,41 +482,29 @@ fun SearchScreen(
                                 )
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
-                                Text(
-                                    text = "${item.bookName(isTc)} ${item.chapter}:${item.verse}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "${item.bookName(isTc)} ${item.chapter}:${item.verse}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (isBookmarked) {
+                                        Icon(
+                                            Icons.Rounded.Bookmark,
+                                            contentDescription = if (isTc) "已收藏書籤" else "已收藏书签",
+                                            tint = MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
                                 Spacer(Modifier.height(4.dp))
                                 val text = item.text(isTc)
-                                val q = searchState.query.trim()
-                                val highlighted = buildAnnotatedString {
-                                    if (q.isEmpty()) {
-                                        append(text)
-                                    } else {
-                                        var cursor = 0
-                                        while (cursor < text.length) {
-                                            val idx = text.indexOf(q, startIndex = cursor, ignoreCase = true)
-                                            if (idx < 0) {
-                                                append(text.substring(cursor))
-                                                break
-                                            }
-                                            if (idx > cursor) {
-                                                append(text.substring(cursor, idx))
-                                            }
-                                            withStyle(
-                                                SpanStyle(
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    background = MaterialTheme.colorScheme.primaryContainer,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            ) {
-                                                append(text.substring(idx, idx + q.length))
-                                            }
-                                            cursor = idx + q.length
-                                        }
-                                    }
+                                val highlighted = remember(text, tokens, hitColor, hitBg) {
+                                    highlightSearchTokens(text, tokens, hitColor, hitBg)
                                 }
                                 Text(
                                     text = highlighted,
@@ -290,11 +522,348 @@ fun SearchScreen(
                                     maxLines = 3,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (matchedFootnote != null) {
+                                    Spacer(Modifier.height(8.dp))
+                                    val fnPrefix = if (isTc) "腳註命中：" else "脚注命中："
+                                    val fnAnnotated = remember(matchedFootnote, tokens, hitColor, hitBg, fnPrefix) {
+                                        buildAnnotatedString {
+                                            append(fnPrefix)
+                                            append(highlightSearchTokens(matchedFootnote, tokens, hitColor, hitBg))
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = fnAnnotated,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showScopeSheet) {
+        SearchScopeSheet(
+            currentScope = searchState.scope,
+            books = books,
+            currentBook = currentBook,
+            isTraditional = isTc,
+            onSelectScope = { scope ->
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.updateSearchScope(scope)
+                showScopeSheet = false
+            },
+            onDismiss = { showScopeSheet = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ExpressiveSearchFilterChip(
+    selected: Boolean,
+    label: String,
+    hasDropdown: Boolean = false,
+    onClick: () -> Unit
+) {
+    // M3 Expressive shape morph: 12dp rounded rect unselected -> full pill when selected
+    val cornerRadius by animateDpAsState(
+        targetValue = if (selected) 20.dp else 12.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "filter_chip_corner"
+    )
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        shape = RoundedCornerShape(cornerRadius),
+        label = {
+            Text(
+                text = label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        leadingIcon = if (selected) {
+            {
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(FilterChipDefaults.IconSize)
+                )
+            }
+        } else {
+            null
+        },
+        trailingIcon = if (hasDropdown) {
+            {
+                Icon(
+                    Icons.Rounded.ArrowDropDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        } else {
+            null
+        }
+    )
+}
+
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalLayoutApi::class
+)
+@Composable
+private fun SearchScopeSheet(
+    currentScope: SearchScope,
+    books: List<Book>,
+    currentBook: Book?,
+    isTraditional: Boolean,
+    onSelectScope: (SearchScope) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val initialTestament = when (currentScope) {
+        is SearchScope.ByTestament -> currentScope.testament
+        is SearchScope.ByDivision -> currentScope.division.testament
+        is SearchScope.ByBook -> books.firstOrNull { it.id == currentScope.bookId }?.testament ?: Testament.OT
+        SearchScope.All -> currentBook?.testament ?: Testament.OT
+    }
+    var activeTestament by remember(initialTestament) { mutableStateOf(initialTestament) }
+    val filteredBooks = remember(books, activeTestament) {
+        books.filter { it.testament == activeTestament }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (isTraditional) "篩選範圍" else "筛选范围",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (currentScope != SearchScope.All) {
+                    TextButton(onClick = { onSelectScope(SearchScope.All) }) {
+                        Text(if (isTraditional) "恢復全部" else "恢复全部")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = if (isTraditional) "快捷範圍" else "快捷范围",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ExpressiveSearchFilterChip(
+                    selected = currentScope == SearchScope.All,
+                    label = if (isTraditional) "全部聖經" else "全部圣经",
+                    onClick = { onSelectScope(SearchScope.All) }
+                )
+                if (currentBook != null) {
+                    val sel = currentScope == SearchScope.ByBook(currentBook.id)
+                    ExpressiveSearchFilterChip(
+                        selected = sel,
+                        label = (if (isTraditional) "當前：" else "当前：") + currentBook.name(isTraditional),
+                        onClick = { onSelectScope(SearchScope.ByBook(currentBook.id)) }
+                    )
+                }
+                ExpressiveSearchFilterChip(
+                    selected = currentScope == SearchScope.ByTestament(Testament.OT),
+                    label = if (isTraditional) "舊約 (39)" else "旧约 (39)",
+                    onClick = { onSelectScope(SearchScope.ByTestament(Testament.OT)) }
+                )
+                ExpressiveSearchFilterChip(
+                    selected = currentScope == SearchScope.ByTestament(Testament.NT),
+                    label = if (isTraditional) "新約 (27)" else "新约 (27)",
+                    onClick = { onSelectScope(SearchScope.ByTestament(Testament.NT)) }
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = if (isTraditional) "按書卷分類" else "按书卷分类",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                BibleDivision.entries.forEach { div ->
+                    ExpressiveSearchFilterChip(
+                        selected = currentScope == SearchScope.ByDivision(div),
+                        label = div.label(isTraditional),
+                        onClick = { onSelectScope(SearchScope.ByDivision(div)) }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = if (isTraditional) "按指定書卷" else "按指定书卷",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(8.dp))
+            ExpressiveConnectedButtonGroup(
+                options = listOf(
+                    Testament.OT to (if (isTraditional) "舊約 (39)" else "旧约 (39)"),
+                    Testament.NT to (if (isTraditional) "新約 (27)" else "新约 (27)")
+                ),
+                selected = activeTestament,
+                onSelect = { activeTestament = it }
+            )
+            Spacer(Modifier.height(10.dp))
+
+            val rows = remember(filteredBooks) { filteredBooks.chunked(3) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                rows.forEach { rowBooks ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowBooks.forEach { book ->
+                            val isSelectedBook = currentScope == SearchScope.ByBook(book.id)
+                            val isInSelectedDivision = currentScope is SearchScope.ByDivision &&
+                                book.id in currentScope.division.bookIds
+                            val containerColor = when {
+                                isSelectedBook -> MaterialTheme.colorScheme.primary
+                                isInSelectedDivision -> MaterialTheme.colorScheme.primaryContainer
+                                else -> MaterialTheme.colorScheme.surfaceContainerLow
+                            }
+                            val contentColor = when {
+                                isSelectedBook -> MaterialTheme.colorScheme.onPrimary
+                                isInSelectedDivision -> MaterialTheme.colorScheme.onPrimaryContainer
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
+                            val corner by animateDpAsState(
+                                targetValue = if (isSelectedBook) 22.dp else 14.dp,
+                                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                                label = "book_scope_corner"
+                            )
+                            Surface(
+                                onClick = { onSelectScope(SearchScope.ByBook(book.id)) },
+                                shape = RoundedCornerShape(corner),
+                                color = containerColor,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = book.name(isTraditional),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (isSelectedBook || isInSelectedDivision) {
+                                            FontWeight.SemiBold
+                                        } else {
+                                            FontWeight.Normal
+                                        },
+                                        color = contentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        repeat(3 - rowBooks.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun describeScope(
+    scope: SearchScope,
+    books: List<Book>,
+    isTraditional: Boolean
+): String? = when (scope) {
+    SearchScope.All -> null
+    is SearchScope.ByTestament -> scope.testament.label(isTraditional)
+    is SearchScope.ByDivision -> scope.division.label(isTraditional)
+    is SearchScope.ByBook -> books.firstOrNull { it.id == scope.bookId }?.name(isTraditional)
+}
+
+private fun highlightSearchTokens(
+    text: String,
+    tokens: List<String>,
+    hitColor: Color,
+    hitBg: Color
+): AnnotatedString = buildAnnotatedString {
+    if (tokens.isEmpty() || text.isEmpty()) {
+        append(text)
+        return@buildAnnotatedString
+    }
+    val mask = BooleanArray(text.length)
+    tokens.forEach { tok ->
+        if (tok.isEmpty()) return@forEach
+        var idx = text.indexOf(tok, startIndex = 0, ignoreCase = true)
+        while (idx >= 0) {
+            val end = (idx + tok.length).coerceAtMost(text.length)
+            for (i in idx until end) mask[i] = true
+            idx = text.indexOf(tok, startIndex = idx + tok.length, ignoreCase = true)
+        }
+    }
+    var i = 0
+    while (i < text.length) {
+        val hit = mask[i]
+        var j = i + 1
+        while (j < text.length && mask[j] == hit) j++
+        val segment = text.substring(i, j)
+        if (hit) {
+            withStyle(
+                SpanStyle(
+                    color = hitColor,
+                    background = hitBg,
+                    fontWeight = FontWeight.Bold
+                )
+            ) {
+                append(segment)
+            }
+        } else {
+            append(segment)
+        }
+        i = j
     }
 }

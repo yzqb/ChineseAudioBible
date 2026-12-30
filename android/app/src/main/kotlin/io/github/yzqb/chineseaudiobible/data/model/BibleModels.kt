@@ -10,6 +10,33 @@ enum class Testament(val code: String) {
     }
 }
 
+enum class BibleDivision(
+    val bookIds: IntRange,
+    val labelSc: String,
+    val labelTc: String,
+    val testament: Testament
+) {
+    PENTATEUCH(1..5, "摩西五经", "摩西五經", Testament.OT),
+    HISTORY(6..17, "历史书", "歷史書", Testament.OT),
+    POETRY_WISDOM(18..22, "诗歌智慧书", "詩歌智慧書", Testament.OT),
+    MAJOR_PROPHETS(23..27, "大先知书", "大先知書", Testament.OT),
+    MINOR_PROPHETS(28..39, "小先知书", "小先知書", Testament.OT),
+    GOSPELS(40..43, "福音书", "福音書", Testament.NT),
+    ACTS(44..44, "使徒行传", "使徒行傳", Testament.NT),
+    PAULINE_EPISTLES(45..57, "保罗书信", "保羅書信", Testament.NT),
+    GENERAL_EPISTLES(58..65, "普通书信", "普通書信", Testament.NT),
+    REVELATION(66..66, "启示录", "啟示錄", Testament.NT);
+
+    fun label(isTraditional: Boolean): String = if (isTraditional) labelTc else labelSc
+}
+
+sealed interface SearchScope {
+    data object All : SearchScope
+    data class ByTestament(val testament: Testament) : SearchScope
+    data class ByDivision(val division: BibleDivision) : SearchScope
+    data class ByBook(val bookId: Int) : SearchScope
+}
+
 enum class AppThemeMode {
     SYSTEM,
     LIGHT,
@@ -137,11 +164,19 @@ data class SearchResult(
     val bookNameSc: String,
     val bookNameTc: String,
     val textSc: String,
-    val textTc: String
+    val textTc: String,
+    val footnotesSc: List<String> = emptyList(),
+    val footnotesTc: List<String> = emptyList()
 ) {
     fun bookName(isTraditional: Boolean): String = if (isTraditional) bookNameTc else bookNameSc
     fun text(isTraditional: Boolean): String = if (isTraditional) textTc else textSc
+    fun footnotes(isTraditional: Boolean): List<String> = if (isTraditional) footnotesTc else footnotesSc
 }
+
+data class SearchResponse(
+    val totalCount: Int,
+    val results: List<SearchResult>
+)
 
 data class AppSettings(
     val isTraditional: Boolean = false,

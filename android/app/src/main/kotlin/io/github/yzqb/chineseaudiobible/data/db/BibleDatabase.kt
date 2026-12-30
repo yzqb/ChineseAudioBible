@@ -4,7 +4,9 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import io.github.yzqb.chineseaudiobible.data.model.Book
 import io.github.yzqb.chineseaudiobible.data.model.ChapterInfo
+import io.github.yzqb.chineseaudiobible.data.model.SearchResponse
 import io.github.yzqb.chineseaudiobible.data.model.SearchResult
+import io.github.yzqb.chineseaudiobible.data.model.SearchScope
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.data.model.Verse
 import kotlinx.coroutines.Dispatchers
@@ -162,36 +164,130 @@ class BibleDatabase(private val context: Context) {
 
     suspend fun searchVerses(
         query: String,
-        testament: Testament? = null,
+        scope: SearchScope = SearchScope.All,
+        includeFootnotes: Boolean = false,
+        bookmarkedKeys: Set<Long>? = null,
         limit: Int = 200
-    ): List<SearchResult> = withContext(Dispatchers.IO) {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) return@withContext emptyList()
+    ): SearchResponse = withContext(Dispatchers.IO) {
+        val tokens = tokenizeSearchQuery(query)
+        if (tokens.isEmpty()) return@withContext SearchResponse(0, emptyList())
+        if (bookmarkedKeys != null && bookmarkedKeys.isEmpty()) {
+            return@withContext SearchResponse(0, emptyList())
+        }
+
         val database = getDb()
-        val like = "%$trimmed%"
-        val sql = buildString {
-            append(
-                """
-                SELECT v.book_id, v.chapter, v.verse, b.name_sc, b.name_tc, v.text_sc, v.text_tc
+        val whereClauses = mutableListOf<String>()
+        val baseArgs = mutableListOf<String>()
+
+        tokens.forEach { token ->
+            val like = "%${escapeLikePattern(token)}%"
+            if (includeFootnotes) {
+                whereClauses.add(
+                    "(v.text_sc LIKE ? ESCAPE '\\' OR v.text_tc LIKE ? ESCAPE '\\' " +
+                        "OR COALESCE(v.footnotes_sc, '') LIKE ? ESCAPE '\\' " +
+                        "OR COALESCE(v.footnotes_tc, '') LIKE ? ESCAPE '\\')"
+                )
+                baseArgs.add(like)
+                baseArgs.add(like)
+                baseArgs.add(like)
+                baseArgs.add(like)
+            } else {
+                whereClauses.add("(v.text_sc LIKE ? ESCAPE '\\' OR v.text_tc LIKE ? ESCAPE '\\')")
+                baseArgs.add(like)
+                baseArgs.add(like)
+            }
+        }
+
+        when (scope) {
+            SearchScope.All -> Unit
+            is SearchScope.ByTestament -> {
+                whereClauses.add("b.testament = ?")
+                baseArgs.add(scope.testament.code)
+            }
+            is SearchScope.ByDivision -> {
+                whereClauses.add("v.book_id BETWEEN ? AND ?")
+                baseArgs.add(scope.division.bookIds.first.toString())
+                baseArgs.add(scope.division.bookIds.last.toString())
+            }
+            is SearchScope.ByBook -> {
+                whereClauses.add("v.book_id = ?")
+                baseArgs.add(scope.bookId.toString())
+            }
+        }
+
+        val filterBookmarksInSql = bookmarkedKeys != null && bookmarkedKeys.size <= 400
+        if (filterBookmarksInSql && bookmarkedKeys != null) {
+            val placeholders = bookmarkedKeys.joinToString(",") { "?" }
+            whereClauses.add("(v.book_id * 1000000 + v.chapter * 1000 + v.verse) IN ($placeholders)")
+            bookmarkedKeys.forEach { baseArgs.add(it.toString()) }
+        }
+
+        val whereSql = whereClauses.joinToString(" AND ")
+
+        if (bookmarkedKeys != null && !filterBookmarksInSql) {
+            // Very large bookmark sets (>400): filter matched rows in memory to avoid SQLite variable cap
+            val sql = """
+                SELECT v.book_id, v.chapter, v.verse, b.name_sc, b.name_tc,
+                       v.text_sc, v.text_tc, v.footnotes_sc, v.footnotes_tc
                 FROM verses v
                 JOIN books b ON b.id = v.book_id
-                WHERE (v.text_sc LIKE ? OR v.text_tc LIKE ?)
-                """.trimIndent()
-            )
-            if (testament != null) {
-                append(" AND b.testament = ?")
+                WHERE $whereSql
+                ORDER BY v.book_id ASC, v.chapter ASC, v.verse ASC
+            """.trimIndent()
+            var total = 0
+            val list = mutableListOf<SearchResult>()
+            database.rawQuery(sql, baseArgs.toTypedArray()).use { c ->
+                while (c.moveToNext()) {
+                    val bid = c.getInt(0)
+                    val ch = c.getInt(1)
+                    val vs = c.getInt(2)
+                    if (verseKey(bid, ch, vs) !in bookmarkedKeys) continue
+                    total++
+                    if (list.size < limit) {
+                        list.add(
+                            SearchResult(
+                                bookId = bid,
+                                chapter = ch,
+                                verse = vs,
+                                bookNameSc = c.getString(3),
+                                bookNameTc = c.getString(4),
+                                textSc = c.getString(5),
+                                textTc = c.getString(6),
+                                footnotesSc = parseJsonStringList(if (c.isNull(7)) null else c.getString(7)),
+                                footnotesTc = parseJsonStringList(if (c.isNull(8)) null else c.getString(8))
+                            )
+                        )
+                    }
+                }
             }
-            append(" ORDER BY v.book_id ASC, v.chapter ASC, v.verse ASC LIMIT ?")
+            return@withContext SearchResponse(total, list)
         }
-        val args = buildList {
-            add(like)
-            add(like)
-            if (testament != null) add(testament.code)
-            add(limit.toString())
-        }.toTypedArray()
+
+        val countSql = """
+            SELECT COUNT(*)
+            FROM verses v
+            JOIN books b ON b.id = v.book_id
+            WHERE $whereSql
+        """.trimIndent()
+        val totalCount = database.rawQuery(countSql, baseArgs.toTypedArray()).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+
+        if (totalCount == 0) return@withContext SearchResponse(0, emptyList())
+
+        val dataSql = """
+            SELECT v.book_id, v.chapter, v.verse, b.name_sc, b.name_tc,
+                   v.text_sc, v.text_tc, v.footnotes_sc, v.footnotes_tc
+            FROM verses v
+            JOIN books b ON b.id = v.book_id
+            WHERE $whereSql
+            ORDER BY v.book_id ASC, v.chapter ASC, v.verse ASC
+            LIMIT ?
+        """.trimIndent()
+        val dataArgs = (baseArgs + limit.toString()).toTypedArray()
 
         val list = mutableListOf<SearchResult>()
-        database.rawQuery(sql, args).use { c ->
+        database.rawQuery(dataSql, dataArgs).use { c ->
             while (c.moveToNext()) {
                 list.add(
                     SearchResult(
@@ -201,12 +297,14 @@ class BibleDatabase(private val context: Context) {
                         bookNameSc = c.getString(3),
                         bookNameTc = c.getString(4),
                         textSc = c.getString(5),
-                        textTc = c.getString(6)
+                        textTc = c.getString(6),
+                        footnotesSc = parseJsonStringList(if (c.isNull(7)) null else c.getString(7)),
+                        footnotesTc = parseJsonStringList(if (c.isNull(8)) null else c.getString(8))
                     )
                 )
             }
         }
-        list
+        SearchResponse(totalCount, list)
     }
 
     private fun parseJsonStringList(raw: String?): List<String> {
@@ -219,3 +317,15 @@ class BibleDatabase(private val context: Context) {
         }
     }
 }
+
+internal fun tokenizeSearchQuery(query: String): List<String> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    return trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }.distinct()
+}
+
+internal fun escapeLikePattern(raw: String): String =
+    raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+internal fun verseKey(bookId: Int, chapter: Int, verse: Int): Long =
+    bookId.toLong() * 1_000_000L + chapter.toLong() * 1_000L + verse.toLong()

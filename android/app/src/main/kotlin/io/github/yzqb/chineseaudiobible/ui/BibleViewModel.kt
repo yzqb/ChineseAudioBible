@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.yzqb.chineseaudiobible.AudioBibleApp
 import io.github.yzqb.chineseaudiobible.audio.PackStatus
+import io.github.yzqb.chineseaudiobible.data.db.verseKey
 import io.github.yzqb.chineseaudiobible.data.model.AppSettings
 import io.github.yzqb.chineseaudiobible.data.model.AppThemeMode
 import io.github.yzqb.chineseaudiobible.data.model.AudioDownloadSource
@@ -18,6 +19,7 @@ import io.github.yzqb.chineseaudiobible.data.model.ColorPaletteStyle
 import io.github.yzqb.chineseaudiobible.data.model.PageMarginSize
 import io.github.yzqb.chineseaudiobible.data.model.ScriptureFontWeight
 import io.github.yzqb.chineseaudiobible.data.model.SearchResult
+import io.github.yzqb.chineseaudiobible.data.model.SearchScope
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.data.model.Verse
 import io.github.yzqb.chineseaudiobible.player.PlaybackUiState
@@ -61,10 +63,16 @@ data class ReaderUiState(
 
 data class SearchUiState(
     val query: String = "",
-    val testamentFilter: Testament? = null,
+    val scope: SearchScope = SearchScope.All,
+    val includeFootnotes: Boolean = false,
+    val bookmarksOnly: Boolean = false,
     val isSearching: Boolean = false,
+    val totalCount: Int = 0,
     val results: List<SearchResult> = emptyList()
-)
+) {
+    val hasActiveFilters: Boolean
+        get() = scope != SearchScope.All || includeFootnotes || bookmarksOnly
+}
 
 class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -139,6 +147,13 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             ntPackStatus.collect { refreshCurrentAudioFlag() }
+        }
+        viewModelScope.launch {
+            bookmarks.collect {
+                if (_searchState.value.bookmarksOnly && _searchState.value.query.isNotBlank()) {
+                    triggerSearch(debounceMs = 0L)
+                }
+            }
         }
     }
 
@@ -378,27 +393,64 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
     // Search
     fun updateSearchQuery(query: String) {
         _searchState.update { it.copy(query = query) }
-        triggerSearch()
+        triggerSearch(debounceMs = 200L)
     }
 
-    fun updateSearchFilter(testament: Testament?) {
-        _searchState.update { it.copy(testamentFilter = testament) }
-        triggerSearch()
+    fun updateSearchScope(scope: SearchScope) {
+        _searchState.update { it.copy(scope = scope) }
+        triggerSearch(debounceMs = 0L)
     }
 
-    private fun triggerSearch() {
+    fun toggleSearchIncludeFootnotes() {
+        _searchState.update { it.copy(includeFootnotes = !it.includeFootnotes) }
+        triggerSearch(debounceMs = 0L)
+    }
+
+    fun toggleSearchBookmarksOnly() {
+        _searchState.update { it.copy(bookmarksOnly = !it.bookmarksOnly) }
+        triggerSearch(debounceMs = 0L)
+    }
+
+    fun clearSearchFilters() {
+        _searchState.update {
+            it.copy(
+                scope = SearchScope.All,
+                includeFootnotes = false,
+                bookmarksOnly = false
+            )
+        }
+        triggerSearch(debounceMs = 0L)
+    }
+
+    private fun triggerSearch(debounceMs: Long = 200L) {
         searchJob?.cancel()
-        val q = _searchState.value.query.trim()
-        val filter = _searchState.value.testamentFilter
+        val st = _searchState.value
+        val q = st.query.trim()
         if (q.isEmpty()) {
-            _searchState.update { it.copy(isSearching = false, results = emptyList()) }
+            _searchState.update { it.copy(isSearching = false, totalCount = 0, results = emptyList()) }
             return
+        }
+        val bookmarkKeys = if (st.bookmarksOnly) {
+            bookmarks.value.mapTo(HashSet()) { verseKey(it.bookId, it.chapter, it.verse) }
+        } else {
+            null
         }
         searchJob = viewModelScope.launch {
             _searchState.update { it.copy(isSearching = true) }
-            delay(200L)
-            val res = bibleDb.searchVerses(q, filter)
-            _searchState.update { it.copy(isSearching = false, results = res) }
+            if (debounceMs > 0L) delay(debounceMs)
+            val resp = bibleDb.searchVerses(
+                query = q,
+                scope = st.scope,
+                includeFootnotes = st.includeFootnotes,
+                bookmarkedKeys = bookmarkKeys
+            )
+            _searchState.update {
+                it.copy(
+                    isSearching = false,
+                    totalCount = resp.totalCount,
+                    results = resp.results
+                )
+            }
         }
     }
 

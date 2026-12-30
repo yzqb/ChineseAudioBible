@@ -16,11 +16,13 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -97,9 +99,7 @@ import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -141,6 +141,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -159,6 +160,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -1299,38 +1301,42 @@ private fun VerseItemRow(
             )
         }
 
-        // Full-width clickable row: optically balanced margins + CJK full justification,
-        // while the verse number hangs cleanly in the upper-left margin without displacing line 1.
+        // Bounded M3 container: touch ripple (state layer) and active/search highlight
+        // share the exact same horizontally centered RoundedCornerShape(16.dp) bounds.
         val animatedHighlightPad by animateDpAsState(
             targetValue = settings.pageMargin.highlightHorizontalDp.dp,
             label = "verse_highlight_pad"
         )
+        val innerStartMargin = (startMargin - animatedHighlightPad).coerceAtLeast(16.dp)
+        val innerEndMargin = (endMargin - animatedHighlightPad).coerceAtLeast(8.dp)
+        val highlightBgColor = if (highlightAlpha > 0.005f) {
+            highlightBaseColor.copy(alpha = highlightAlpha)
+        } else {
+            Color.Transparent
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = animatedHighlightPad)
+                .clip(RoundedCornerShape(16.dp))
+                .background(highlightBgColor)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongClick
                 )
         ) {
-            if (highlightAlpha > 0.005f) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .padding(horizontal = animatedHighlightPad)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(highlightBaseColor.copy(alpha = highlightAlpha))
-                )
-            }
+            val isMergedVerse = "-" in verse.verseLabel
+            val isThreeDigitVerse = !isMergedVerse && verse.verseLabel.length >= 3
+            val verseNumWidth = (innerStartMargin - if (isThreeDigitVerse) 6.dp else 10.dp)
+                .coerceAtLeast(14.dp)
 
             Column(
                 horizontalAlignment = Alignment.End,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .width((startMargin - 10.dp).coerceAtLeast(16.dp))
+                    .width(verseNumWidth)
                     .padding(top = 10.dp)
             ) {
-                val isMergedVerse = "-" in verse.verseLabel
                 val displayVerseNum = if (isMergedVerse) {
                     verse.verseLabel.replace("-", "–\n")
                 } else {
@@ -1338,8 +1344,16 @@ private fun VerseItemRow(
                 }
                 Text(
                     text = displayVerseNum,
-                    fontSize = if (isMergedVerse) 9.5.sp else 11.sp,
-                    lineHeight = if (isMergedVerse) 10.sp else 13.sp,
+                    fontSize = when {
+                        isMergedVerse -> 9.5.sp
+                        isThreeDigitVerse -> 9.5.sp
+                        else -> 11.sp
+                    },
+                    lineHeight = when {
+                        isMergedVerse -> 10.sp
+                        isThreeDigitVerse -> 12.sp
+                        else -> 13.sp
+                    },
                     maxLines = if (isMergedVerse) 2 else 1,
                     softWrap = false,
                     textAlign = androidx.compose.ui.text.style.TextAlign.End,
@@ -1362,8 +1376,8 @@ private fun VerseItemRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
-                        start = if (verse.isPoetry) (startMargin + 12.dp) else startMargin,
-                        end = endMargin,
+                        start = if (verse.isPoetry) (innerStartMargin + 12.dp) else innerStartMargin,
+                        end = innerEndMargin,
                         top = 7.dp,
                         bottom = 7.dp
                     )
@@ -1629,7 +1643,7 @@ private fun FloatingAudioPlayerDock(
                                 ) {
                                     Icon(
                                         Icons.Rounded.Timer,
-                                        contentDescription = if (isTraditional) "睡眠定時" else "睡眠定时",
+                                        contentDescription = if (isTraditional) "定時關閉" else "定时关闭",
                                         modifier = Modifier.size(15.dp),
                                         tint = if (sleepActive) {
                                             MaterialTheme.colorScheme.onTertiaryContainer
@@ -1861,7 +1875,87 @@ private fun SeekStepButton(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ExpressiveSheetOptionTile(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = 54.dp
+) {
+    val cornerRadius by animateDpAsState(
+        targetValue = if (isSelected) (height / 2) else 16.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "sheet_tile_corner"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "sheet_tile_bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "sheet_tile_fg"
+    )
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(cornerRadius),
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier
+            .height(height)
+            .semantics {
+                role = Role.RadioButton
+                selected = isSelected
+            }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AnimatedVisibility(
+                visible = isSelected,
+                enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                    expandHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()),
+                exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                    shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec())
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                }
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SpeedControlSheet(
     currentSpeed: Float,
@@ -1870,105 +1964,55 @@ private fun SpeedControlSheet(
     onDismiss: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    val row1 = listOf(0.5f, 0.75f, 1.0f)
-    val row2 = listOf(1.25f, 1.5f, 2.0f)
+    val rows = remember {
+        listOf(
+            listOf(0.5f, 0.75f, 1.0f),
+            listOf(1.25f, 1.5f, 2.0f)
+        )
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
-                .padding(bottom = 28.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp)
         ) {
-            Text(
-                text = "播放倍速",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(14.dp))
-
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                FilledTonalIconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSetSpeed((currentSpeed - 0.1f).coerceAtLeast(0.5f))
-                    },
-                    enabled = currentSpeed > 0.51f
-                ) {
-                    Icon(Icons.Rounded.Remove, contentDescription = if (isTraditional) "減速" else "减速")
-                }
-
                 Text(
-                    text = "${trimSpeed(currentSpeed)}x",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                FilledTonalIconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSetSpeed((currentSpeed + 0.1f).coerceAtMost(2.0f))
-                    },
-                    enabled = currentSpeed < 1.99f
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "加速")
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            val speedSliderState = remember {
-                SliderState(
-                    value = currentSpeed.coerceIn(0.5f, 2.0f),
-                    steps = 29,
-                    trackRange = 0.5f..2.0f
+                    text = "播放倍速",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
-            LaunchedEffect(currentSpeed) {
-                if (!speedSliderState.isDragging) {
-                    speedSliderState.value = currentSpeed.coerceIn(0.5f, 2.0f)
-                }
-            }
-            Slider(
-                state = speedSliderState,
-                onValueChange = { raw ->
-                    val snapped = (round(raw * 20f) / 20f).coerceIn(0.5f, 2.0f)
-                    speedSliderState.value = snapped
-                    if (abs(snapped - currentSpeed) >= 0.04f) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSetSpeed(snapped)
-                    }
-                }
-            )
 
-            Spacer(Modifier.height(12.dp))
-            listOf(row1, row2).forEach { row ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    row.forEach { spd ->
-                        val selected = abs(currentSpeed - spd) < 0.03f
-                        FilterChip(
-                            selected = selected,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSetSpeed(spd)
-                            },
-                            label = {
-                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    Text("${trimSpeed(spd)}x", maxLines = 1)
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows.forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        row.forEach { spd ->
+                            val isSelected = abs(currentSpeed - spd) < 0.03f
+                            ExpressiveSheetOptionTile(
+                                label = "${trimSpeed(spd)}x",
+                                isSelected = isSelected,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSetSpeed(spd)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
             }
         }
     }
@@ -2068,94 +2112,132 @@ private fun SleepTimerSheet(
             label = "sleep_sheet_page"
         ) { inCustomPicker ->
         if (!inCustomPicker) {
+            val presetMinutesSet = remember { setOf(15, 30, 45, 60, 120) }
+            val customMinutesActive = (sleepMode as? SleepTimerMode.Minutes)
+                ?.takeIf { it.minutes !in presetMinutesSet }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .navigationBarsPadding()
                     .padding(bottom = 24.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 8.dp),
+                        .padding(bottom = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (isTraditional) "睡眠定時關閉" else "睡眠定时关闭",
+                        text = if (isTraditional) "定時關閉" else "定时关闭",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold
                     )
                     if (sleepMode is SleepTimerMode.Minutes && sleepRemainingMs > 0L) {
-                        Text(
-                            text = (if (isTraditional) "剩餘 " else "剩余 ") + formatDurationMs(sleepRemainingMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                val itemsList: List<Pair<SleepTimerMode, String>> = listOf(
-                    SleepTimerMode.Off to (if (isTraditional) "關閉" else "关闭"),
-                    SleepTimerMode.EndOfChapter to "播完本章停止",
-                    SleepTimerMode.Minutes(15) to (if (isTraditional) "15 分鐘" else "15 分钟"),
-                    SleepTimerMode.Minutes(30) to (if (isTraditional) "30 分鐘" else "30 分钟"),
-                    SleepTimerMode.Minutes(60) to (if (isTraditional) "1 小時" else "1 小时"),
-                    SleepTimerMode.Minutes(120) to (if (isTraditional) "2 小時" else "2 小时")
-                )
-
-                itemsList.forEach { (mode, label) ->
-                    val isSelected = sleepMode == mode
-                    ListItem(
-                        onClick = { onSelectMode(mode) },
-                        trailingContent = {
-                            if (isSelected) {
-                                Icon(
-                                    Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    ) {
-                        Text(
-                            text = label,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-
-                val customMinutesActive = (sleepMode as? SleepTimerMode.Minutes)
-                    ?.takeIf { it.minutes !in setOf(15, 30, 60, 120) }
-                val isCustomActive = customMinutesActive != null
-                ListItem(
-                    onClick = { showCustomPicker = true },
-                    trailingContent = {
-                        if (isCustomActive) {
-                            Icon(
-                                Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = (if (isTraditional) "剩餘 " else "剩余 ") + formatDurationMs(sleepRemainingMs),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                             )
                         }
                     }
-                ) {
-                    val text = if (customMinutesActive != null) {
-                        val mins = customMinutesActive.minutes
-                        if (isTraditional) "自訂時間（${formatMinutesLabel(mins, true)}）" else "自定义时间（${formatMinutesLabel(mins, false)}）"
-                    } else {
-                        if (isTraditional) "自訂時間…" else "自定义时间…"
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Row 1 (2 columns): 关闭 | 播完本章
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ExpressiveSheetOptionTile(
+                            label = if (isTraditional) "關閉" else "关闭",
+                            isSelected = sleepMode == SleepTimerMode.Off,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectMode(SleepTimerMode.Off)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ExpressiveSheetOptionTile(
+                            label = "播完本章",
+                            isSelected = sleepMode == SleepTimerMode.EndOfChapter,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectMode(SleepTimerMode.EndOfChapter)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
-                    Text(
-                        text = text,
-                        fontWeight = if (isCustomActive) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (isCustomActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                    )
+
+                    // Row 2 (3 columns): 15 分钟 | 30 分钟 | 45 分钟
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        listOf(15, 30, 45).forEach { mins ->
+                            val mode = SleepTimerMode.Minutes(mins)
+                            ExpressiveSheetOptionTile(
+                                label = if (isTraditional) "$mins 分鐘" else "$mins 分钟",
+                                isSelected = sleepMode == mode,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectMode(mode)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    // Row 3 (3 columns): 1 小时 | 2 小时 | 自定义…
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ExpressiveSheetOptionTile(
+                            label = if (isTraditional) "1 小時" else "1 小时",
+                            isSelected = sleepMode == SleepTimerMode.Minutes(60),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectMode(SleepTimerMode.Minutes(60))
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ExpressiveSheetOptionTile(
+                            label = if (isTraditional) "2 小時" else "2 小时",
+                            isSelected = sleepMode == SleepTimerMode.Minutes(120),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectMode(SleepTimerMode.Minutes(120))
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        val customTileLabel = if (customMinutesActive != null) {
+                            formatMinutesLabel(customMinutesActive.minutes, isTraditional)
+                        } else {
+                            if (isTraditional) "自訂…" else "自定义…"
+                        }
+                        ExpressiveSheetOptionTile(
+                            label = customTileLabel,
+                            isSelected = customMinutesActive != null,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showCustomPicker = true
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         } else {
-            // Option 2: Large readout + estimated stop time + slider & ±5 min buttons + quick chips
+            // Custom duration subpage with Predictive Back & Shared Axis X
             val stopTimeText = remember(customMinutes) {
                 val target = LocalTime.now().plusMinutes(customMinutes.toLong())
                 target.format(DateTimeFormatter.ofPattern("HH:mm"))
@@ -2173,7 +2255,8 @@ private fun SleepTimerSheet(
                         alpha = 1f - 0.25f * p
                     }
                     .padding(horizontal = 24.dp)
-                    .padding(bottom = 28.dp),
+                    .navigationBarsPadding()
+                    .padding(bottom = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
@@ -2190,13 +2273,13 @@ private fun SleepTimerSheet(
                         )
                     }
                     Text(
-                        text = if (isTraditional) "自訂睡眠定時" else "自定义睡眠定时",
+                        text = if (isTraditional) "自訂時間" else "自定义时间",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.offset(x = (-8).dp)
                     )
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
                 Text(
                     text = formatMinutesLabel(customMinutes, isTraditional),
@@ -2211,13 +2294,13 @@ private fun SleepTimerSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    FilledTonalButton(
+                    FilledTonalIconButton(
                         onClick = {
                             val next = (customMinutes - 5).coerceAtLeast(5)
                             if (next != customMinutes) {
@@ -2225,14 +2308,11 @@ private fun SleepTimerSheet(
                                 customMinutes = next
                             }
                         },
-                        enabled = customMinutes > 5,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        enabled = customMinutes > 5
                     ) {
-                        Text(
-                            text = if (isTraditional) "-5 分鐘" else "-5 分钟",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            softWrap = false
+                        Icon(
+                            Icons.Rounded.Remove,
+                            contentDescription = if (isTraditional) "減少 5 分鐘" else "减少 5 分钟"
                         )
                     }
                     Slider(
@@ -2247,7 +2327,7 @@ private fun SleepTimerSheet(
                         },
                         modifier = Modifier.weight(1f)
                     )
-                    FilledTonalButton(
+                    FilledTonalIconButton(
                         onClick = {
                             val next = (customMinutes + 5).coerceAtMost(180)
                             if (next != customMinutes) {
@@ -2255,41 +2335,30 @@ private fun SleepTimerSheet(
                                 customMinutes = next
                             }
                         },
-                        enabled = customMinutes < 180,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        enabled = customMinutes < 180
                     ) {
-                        Text(
-                            text = if (isTraditional) "+5 分鐘" else "+5 分钟",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            softWrap = false
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = if (isTraditional) "增加 5 分鐘" else "增加 5 分钟"
                         )
                     }
                 }
 
                 Spacer(Modifier.height(14.dp))
-                val quickMins = listOf(10, 20, 45, 90)
+                val quickMins = listOf(10, 20, 90, 150)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     quickMins.forEach { m ->
-                        FilterChip(
-                            selected = customMinutes == m,
+                        ExpressiveSheetOptionTile(
+                            label = if (isTraditional) "$m 分" else "$m 分",
+                            isSelected = customMinutes == m,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 customMinutes = m
                             },
-                            label = {
-                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = if (isTraditional) "$m 分鐘" else "$m 分钟",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            },
+                            height = 42.dp,
                             modifier = Modifier.weight(1f)
                         )
                     }
