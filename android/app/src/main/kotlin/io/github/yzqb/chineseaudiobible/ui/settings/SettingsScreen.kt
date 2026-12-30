@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -54,11 +56,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -107,11 +111,30 @@ fun SettingsScreen(
     var showLicenseDialog by remember { mutableStateOf(false) }
     var pendingDeletePack by remember { mutableStateOf<AudioPackSpec?>(null) }
 
-    // Non-deprecated SliderState for discrete font size (14..30 step 1) & line height (1.4..2.2 step 0.1)
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = viewModel.settingsScrollIndex,
+        initialFirstVisibleItemScrollOffset = viewModel.settingsScrollOffset
+    )
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (idx, off) ->
+                viewModel.saveSettingsScrollPosition(idx, off)
+            }
+    }
+    DisposableEffect(listState) {
+        onDispose {
+            viewModel.saveSettingsScrollPosition(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset
+            )
+        }
+    }
+
+    // Non-deprecated SliderState for discrete font size (14..30 step 2) & line height (1.0..2.0 step 0.1)
     val fontSliderState = remember {
         SliderState(
             value = settings.fontSizeSp.roundToInt().toFloat().coerceIn(14f, 30f),
-            steps = 15,
+            steps = 7,
             trackRange = 14f..30f
         )
     }
@@ -123,14 +146,14 @@ fun SettingsScreen(
 
     val lineSliderState = remember {
         SliderState(
-            value = settings.lineHeightMultiplier.coerceIn(1.4f, 2.2f),
-            steps = 7,
-            trackRange = 1.4f..2.2f
+            value = settings.lineHeightMultiplier.coerceIn(1.0f, 2.0f),
+            steps = 9,
+            trackRange = 1.0f..2.0f
         )
     }
     LaunchedEffect(settings.lineHeightMultiplier) {
         if (!lineSliderState.isDragging) {
-            lineSliderState.value = settings.lineHeightMultiplier.coerceIn(1.4f, 2.2f)
+            lineSliderState.value = settings.lineHeightMultiplier.coerceIn(1.0f, 2.0f)
         }
     }
 
@@ -147,6 +170,7 @@ fun SettingsScreen(
         }
     ) { innerPadding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
@@ -189,7 +213,7 @@ fun SettingsScreen(
                         ExpressiveConnectedButtonGroup(
                             options = listOf(
                                 AudioDownloadSource.GITHUB to "GitHub",
-                                AudioDownloadSource.GH_PROXY to (if (isTc) "鏡像加速 (gh-proxy)" else "镜像加速 (gh-proxy)")
+                                AudioDownloadSource.GH_PROXY to "gh-proxy"
                             ),
                             selected = settings.audioSource,
                             onSelect = { viewModel.setAudioSource(it) }
@@ -281,7 +305,7 @@ fun SettingsScreen(
                         // Unified Live Typography Preview Card
                         val isTypographyModified =
                             settings.fontSizeSp.roundToInt() != 18 ||
-                                abs(settings.lineHeightMultiplier - 1.7f) > 0.01f ||
+                                abs(settings.lineHeightMultiplier - 1.5f) > 0.01f ||
                                 settings.pageMargin != PageMarginSize.MEDIUM
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -344,7 +368,7 @@ fun SettingsScreen(
                                 JustifiedScriptureText(
                                     text = androidx.compose.ui.text.AnnotatedString(previewSampleText),
                                     fontSize = settings.fontSizeSp.sp,
-                                    lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
+                                    lineHeight = settings.effectiveLineHeightSp().sp,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     justify = true,
                                     modifier = Modifier
@@ -354,7 +378,7 @@ fun SettingsScreen(
                             }
                         }
 
-                        // Font Size (14..30, step 1, no "sp" jargon)
+                        // Font Size (14..30, step 2, 9 stops)
                         Spacer(Modifier.height(16.dp))
                         val currentFontInt = settings.fontSizeSp.roundToInt()
                         Row(
@@ -380,7 +404,7 @@ fun SettingsScreen(
                         ) {
                             FilledTonalIconButton(
                                 onClick = {
-                                    val next = (currentFontInt - 1).coerceAtLeast(14)
+                                    val next = (currentFontInt - 2).coerceAtLeast(14)
                                     if (next != currentFontInt) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         viewModel.setFontSizeSp(next.toFloat())
@@ -394,7 +418,8 @@ fun SettingsScreen(
                             Slider(
                                 state = fontSliderState,
                                 onValueChange = { raw ->
-                                    val snapped = raw.roundToInt()
+                                    val stepIdx = round((raw - 14f) / 2f).toInt().coerceIn(0, 8)
+                                    val snapped = 14 + stepIdx * 2
                                     fontSliderState.value = snapped.toFloat()
                                     if (snapped != currentFontInt) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -405,7 +430,7 @@ fun SettingsScreen(
                             )
                             FilledTonalIconButton(
                                 onClick = {
-                                    val next = (currentFontInt + 1).coerceAtMost(30)
+                                    val next = (currentFontInt + 2).coerceAtMost(30)
                                     if (next != currentFontInt) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         viewModel.setFontSizeSp(next.toFloat())
@@ -418,9 +443,9 @@ fun SettingsScreen(
                             }
                         }
 
-                        // Line Height (1.4x..2.2x, step 0.1x)
+                        // Line Height (1.0x..2.0x, step 0.1x, 11 stops)
                         Spacer(Modifier.height(12.dp))
-                        val currentLineTenth = round(settings.lineHeightMultiplier * 10f).roundToInt()
+                        val currentLineTenth = round(settings.lineHeightMultiplier * 10f).roundToInt().coerceIn(10, 20)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -444,13 +469,13 @@ fun SettingsScreen(
                         ) {
                             FilledTonalIconButton(
                                 onClick = {
-                                    val next = (currentLineTenth - 1).coerceAtLeast(14)
+                                    val next = (currentLineTenth - 1).coerceAtLeast(10)
                                     if (next != currentLineTenth) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         viewModel.setLineHeightMultiplier(next / 10f)
                                     }
                                 },
-                                enabled = currentLineTenth > 14,
+                                enabled = currentLineTenth > 10,
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(Icons.Rounded.Remove, contentDescription = "减小行距", modifier = Modifier.size(18.dp))
@@ -458,7 +483,7 @@ fun SettingsScreen(
                             Slider(
                                 state = lineSliderState,
                                 onValueChange = { raw ->
-                                    val snappedTenth = round(raw * 10f).roundToInt().coerceIn(14, 22)
+                                    val snappedTenth = round(raw * 10f).roundToInt().coerceIn(10, 20)
                                     lineSliderState.value = snappedTenth / 10f
                                     if (snappedTenth != currentLineTenth) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -469,13 +494,13 @@ fun SettingsScreen(
                             )
                             FilledTonalIconButton(
                                 onClick = {
-                                    val next = (currentLineTenth + 1).coerceAtMost(22)
+                                    val next = (currentLineTenth + 1).coerceAtMost(20)
                                     if (next != currentLineTenth) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         viewModel.setLineHeightMultiplier(next / 10f)
                                     }
                                 },
-                                enabled = currentLineTenth < 22,
+                                enabled = currentLineTenth < 20,
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = "增大行距", modifier = Modifier.size(18.dp))
@@ -544,11 +569,12 @@ fun SettingsScreen(
                 ) {
                     Column {
                         ListItem(
+                            onClick = { /* Reserved for future GitHub Releases update check */ },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             leadingContent = { Icon(Icons.Rounded.Info, contentDescription = null) },
                             supportingContent = { Text("v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})") }
                         ) {
-                            Text(if (isTc) "有聲聖經" else "有声圣经")
+                            Text(if (isTc) "中文有聲聖經" else "中文有声圣经")
                         }
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ListItem(
@@ -626,7 +652,11 @@ fun SettingsScreen(
             onDismissRequest = { showLicenseDialog = false },
             title = { Text(if (isTc) "開源授權" else "开源协议") },
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     Text(
                         text = """
 MIT License

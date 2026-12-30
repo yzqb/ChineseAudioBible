@@ -304,6 +304,19 @@ class AudioPackManager(private val context: Context) {
         flowFor(testament).value = PackStatus.NotInstalled(partial)
     }
 
+    fun switchSourceIfDownloading(newSource: AudioDownloadSource) {
+        val running = Testament.entries.filter { activeJobs[it]?.isActive == true }
+        for (testament in running) {
+            val oldJob = activeJobs.remove(testament)
+            activeCalls.remove(testament)?.cancel()
+            oldJob?.cancel()
+            scope.launch {
+                oldJob?.join()
+                startDownload(testament, newSource)
+            }
+        }
+    }
+
     fun deletePack(testament: Testament) {
         pauseDownload(testament)
         val spec = AudioPackConfig.specFor(testament)

@@ -221,15 +221,15 @@ class BiblePlayerController(
         scope.launch {
             val cur = _state.value
             val mc = controller
+            if (mc != null && mc.isConnected && mc.isPlaying) {
+                mc.pause()
+                return@launch
+            }
             if (mc != null && mc.isConnected && cur.playingBookId == currentViewBookId && cur.playingChapter == currentViewChapter && mc.mediaItemCount > 0) {
-                if (mc.isPlaying) {
-                    mc.pause()
-                } else {
-                    if (mc.playbackState == Player.STATE_ENDED) {
-                        mc.seekTo(0L)
-                    }
-                    mc.play()
+                if (mc.playbackState == Player.STATE_ENDED) {
+                    mc.seekTo(0L)
                 }
+                mc.play()
             } else {
                 val settings = userPreferences.settingsFlow.first()
                 val resumeMs = if (settings.lastBookId == currentViewBookId && settings.lastChapter == currentViewChapter) {

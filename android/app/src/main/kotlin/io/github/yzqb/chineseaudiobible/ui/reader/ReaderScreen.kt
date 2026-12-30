@@ -76,8 +76,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Update
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -99,13 +98,14 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -117,11 +117,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -144,6 +146,10 @@ import io.github.yzqb.chineseaudiobible.ui.components.WavyMediaScrubber
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import kotlin.math.round
+import kotlin.math.roundToInt
 
 @OptIn(
     ExperimentalMaterial3Api::class,
@@ -322,7 +328,10 @@ fun ReaderScreen(
         }
     }
 
+    val topAppBarScrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
+
     Scaffold(
+        modifier = Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = {
             SnackbarHost(
@@ -333,19 +342,13 @@ fun ReaderScreen(
             )
         },
         topBar = {
-            CenterAlignedTopAppBar(
+            TopAppBar(
+                scrollBehavior = topAppBarScrollBehavior,
                 windowInsets = WindowInsets.statusBars,
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background
                 ),
-                navigationIcon = {
-                    IconButton(onClick = onOpenBookmarks) {
-                        Icon(
-                            Icons.Rounded.Bookmarks,
-                            contentDescription = if (isTc) "書籤" else "书签"
-                        )
-                    }
-                },
                 title = {
                     val bookName = readerState.currentBook?.name(isTc) ?: (if (isTc) "聖經" else "圣经")
                     val unit = if (readerState.currentBook?.id == 19) "篇" else "章"
@@ -355,7 +358,7 @@ fun ReaderScreen(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -375,6 +378,12 @@ fun ReaderScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenBookmarks) {
+                        Icon(
+                            Icons.Rounded.Bookmarks,
+                            contentDescription = if (isTc) "書籤" else "书签"
+                        )
+                    }
                     IconButton(onClick = onOpenSearch) {
                         Icon(Icons.Rounded.Search, contentDescription = if (isTc) "搜尋" else "搜索")
                     }
@@ -620,7 +629,7 @@ fun ReaderScreen(
                         val canNext = (readerState.currentBook?.id ?: 66) < 66 ||
                             readerState.currentChapter < (readerState.currentBook?.chapterCount ?: 1)
                         FilledTonalButton(
-                            onClick = { viewModel.goToPreviousChapter() },
+                            onClick = { viewModel.goToPreviousChapter(syncAudio = false) },
                             enabled = canPrev
                         ) {
                             Icon(Icons.Rounded.SkipPrevious, contentDescription = null)
@@ -628,7 +637,7 @@ fun ReaderScreen(
                             Text("上一章")
                         }
                         FilledTonalButton(
-                            onClick = { viewModel.goToNextChapter() },
+                            onClick = { viewModel.goToNextChapter(syncAudio = false) },
                             enabled = canNext
                         ) {
                             Text("下一章")
@@ -659,23 +668,28 @@ fun ReaderScreen(
                     seekIncrementSeconds = settings.seekIncrementSeconds,
                     isPlayingCurrentChapter = isPlayingCurrentChapter,
                     isTraditional = isTc,
-                    showJumpToActive = isPlayingCurrentChapter && activeVerseTargetIndex != null && !isActiveVerseVisible,
+                    showJumpToActive = (isPlayingCurrentChapter && activeVerseTargetIndex != null && !isActiveVerseVisible) ||
+                        (playback.playingBookId != null && !isPlayingCurrentChapter),
                     onJumpToActive = {
                         autoScrollPausedByDrag = false
-                        val target = activeVerseTargetIndex ?: return@FloatingAudioPlayerDock
-                        scope.launch {
-                            listState.animateScrollToItem((target - 1).coerceAtLeast(0))
+                        if (isPlayingCurrentChapter) {
+                            val target = activeVerseTargetIndex ?: return@FloatingAudioPlayerDock
+                            scope.launch {
+                                listState.animateScrollToItem((target - 1).coerceAtLeast(0))
+                            }
+                        } else {
+                            viewModel.jumpToPlayingChapter()
                         }
                     },
                     onSeekTo = { viewModel.seekTo(it) },
-                    onPrevChapter = { viewModel.goToPreviousChapter() },
+                    onPrevChapter = { viewModel.goToPreviousChapter(syncAudio = true) },
                     onSeekBack = { viewModel.seekBackward() },
                     onTogglePlay = {
                         autoScrollPausedByDrag = false
                         viewModel.togglePlayPause()
                     },
                     onSeekForward = { viewModel.seekForward() },
-                    onNextChapter = { viewModel.goToNextChapter() },
+                    onNextChapter = { viewModel.goToNextChapter(syncAudio = true) },
                     onOpenSpeed = { showSpeedSheet = true },
                     onOpenSleepTimer = { showSleepSheet = true }
                 )
@@ -1019,7 +1033,7 @@ private fun VerseItemRow(
                 JustifiedScriptureText(
                     text = annotated,
                     fontSize = settings.fontSizeSp.sp,
-                    lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
+                    lineHeight = settings.effectiveLineHeightSp().sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     justify = !verse.isPoetry
                 )
@@ -1059,9 +1073,10 @@ private fun FloatingAudioPlayerDock(
     onOpenSpeed: () -> Unit,
     onOpenSleepTimer: () -> Unit
 ) {
-    val activePosMs = if (isPlayingCurrentChapter) playback.positionMs else 0L
-    val activeDurMs = if (isPlayingCurrentChapter) playback.durationMs else 0L
-    val canScrub = isPlayingCurrentChapter && activeDurMs > 0L
+    val hasLoadedAudio = playback.playingBookId != null && playback.durationMs > 0L
+    val activePosMs = if (hasLoadedAudio) playback.positionMs else 0L
+    val activeDurMs = if (hasLoadedAudio) playback.durationMs else 0L
+    val canScrub = hasLoadedAudio
 
     var isScrubbing by remember { mutableStateOf(false) }
     var isScrubCancelled by remember { mutableStateOf(false) }
@@ -1070,7 +1085,7 @@ private fun FloatingAudioPlayerDock(
     val displayedPosMs = if (isScrubbing && !isScrubCancelled) scrubPreviewMs else activePosMs
 
     val playCorner by animateDpAsState(
-        targetValue = if (playback.isPlaying && isPlayingCurrentChapter) 14.dp else 26.dp,
+        targetValue = if (playback.isPlaying) 14.dp else 26.dp,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "play_morph"
     )
@@ -1231,7 +1246,7 @@ private fun FloatingAudioPlayerDock(
             WavyMediaScrubber(
                 positionMs = activePosMs,
                 durationMs = activeDurMs,
-                isPlaying = playback.isPlaying && isPlayingCurrentChapter,
+                isPlaying = playback.isPlaying && hasLoadedAudio,
                 enabled = canScrub,
                 onScrubPreviewChanged = { scrubbing, previewMs, cancelled ->
                     isScrubbing = scrubbing
@@ -1258,7 +1273,7 @@ private fun FloatingAudioPlayerDock(
                 SeekStepButton(
                     seconds = seekIncrementSeconds,
                     isForward = false,
-                    enabled = isPlayingCurrentChapter,
+                    enabled = hasLoadedAudio,
                     onClick = onSeekBack
                 )
 
@@ -1271,7 +1286,7 @@ private fun FloatingAudioPlayerDock(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = if (playback.isPlaying && isPlayingCurrentChapter) {
+                            imageVector = if (playback.isPlaying) {
                                 Icons.Rounded.Pause
                             } else {
                                 Icons.Rounded.PlayArrow
@@ -1285,7 +1300,7 @@ private fun FloatingAudioPlayerDock(
                 SeekStepButton(
                     seconds = seekIncrementSeconds,
                     isForward = true,
-                    enabled = isPlayingCurrentChapter,
+                    enabled = hasLoadedAudio,
                     onClick = onSeekForward
                 )
 
@@ -1449,75 +1464,113 @@ private fun SleepTimerSheet(
     onSelectMode: (SleepTimerMode) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var showCustomDialog by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    var showCustomPicker by remember { mutableStateOf(false) }
+    val initialCustom = if (sleepMode is SleepTimerMode.Minutes) {
+        sleepMode.minutes.coerceIn(5, 180)
+    } else {
+        45
+    }
+    var customMinutes by remember { mutableIntStateOf(initialCustom) }
+    val customSliderState = remember {
+        SliderState(
+            value = initialCustom.toFloat(),
+            steps = 34, // 5..180 in 5-min increments
+            trackRange = 5f..180f
+        )
+    }
+    LaunchedEffect(customMinutes) {
+        if (!customSliderState.isDragging) {
+            customSliderState.value = customMinutes.toFloat().coerceIn(5f, 180f)
+        }
+    }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 24.dp)
-        ) {
-            Row(
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        properties = ModalBottomSheetProperties(
+            shouldDismissOnBackPress = !showCustomPicker
+        )
+    ) {
+        BackHandler(enabled = showCustomPicker) {
+            showCustomPicker = false
+        }
+
+        if (!showCustomPicker) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(bottom = 24.dp)
             ) {
-                Text(
-                    text = if (isTraditional) "睡眠定時關閉" else "睡眠定时关闭",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (sleepMode is SleepTimerMode.Minutes && sleepRemainingMs > 0L) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
-                        text = (if (isTraditional) "剩餘 " else "剩余 ") + formatDurationMs(sleepRemainingMs),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        text = if (isTraditional) "睡眠定時關閉" else "睡眠定时关闭",
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold
                     )
+                    if (sleepMode is SleepTimerMode.Minutes && sleepRemainingMs > 0L) {
+                        Text(
+                            text = (if (isTraditional) "剩餘 " else "剩余 ") + formatDurationMs(sleepRemainingMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
-            }
 
-            val itemsList: List<Pair<SleepTimerMode, String>> = listOf(
-                SleepTimerMode.Off to (if (isTraditional) "關閉" else "关闭"),
-                SleepTimerMode.EndOfChapter to (if (isTraditional) "當前章播完後停止" else "当前章播完后停止"),
-                SleepTimerMode.Minutes(15) to (if (isTraditional) "15 分鐘" else "15 分钟"),
-                SleepTimerMode.Minutes(30) to (if (isTraditional) "30 分鐘" else "30 分钟"),
-                SleepTimerMode.Minutes(60) to (if (isTraditional) "1 小時" else "1 小时"),
-                SleepTimerMode.Minutes(120) to (if (isTraditional) "2 小時" else "2 小时")
-            )
+                val itemsList: List<Pair<SleepTimerMode, String>> = listOf(
+                    SleepTimerMode.Off to (if (isTraditional) "關閉" else "关闭"),
+                    SleepTimerMode.EndOfChapter to (if (isTraditional) "當前章播完後停止" else "当前章播完后停止"),
+                    SleepTimerMode.Minutes(15) to (if (isTraditional) "15 分鐘" else "15 分钟"),
+                    SleepTimerMode.Minutes(30) to (if (isTraditional) "30 分鐘" else "30 分钟"),
+                    SleepTimerMode.Minutes(60) to (if (isTraditional) "1 小時" else "1 小时"),
+                    SleepTimerMode.Minutes(120) to (if (isTraditional) "2 小時" else "2 小时")
+                )
 
-            itemsList.forEach { (mode, label) ->
-                val isSelected = sleepMode == mode
-                ListItem(
-                    headlineContent = {
+                itemsList.forEach { (mode, label) ->
+                    val isSelected = sleepMode == mode
+                    ListItem(
+                        onClick = { onSelectMode(mode) },
+                        trailingContent = {
+                            if (isSelected) {
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    ) {
                         Text(
                             text = label,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                         )
-                    },
+                    }
+                }
+
+                val isCustomActive = sleepMode is SleepTimerMode.Minutes &&
+                    sleepMode.minutes !in setOf(15, 30, 60, 120)
+                ListItem(
+                    onClick = { showCustomPicker = true },
                     trailingContent = {
-                        if (isSelected) {
+                        if (isCustomActive) {
                             Icon(
                                 Icons.Rounded.Check,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                    },
-                    modifier = Modifier.clickable { onSelectMode(mode) }
-                )
-            }
-
-            val isCustomActive = sleepMode is SleepTimerMode.Minutes &&
-                sleepMode.minutes !in setOf(15, 30, 60, 120)
-            ListItem(
-                headlineContent = {
+                    }
+                ) {
                     val text = if (isCustomActive) {
                         val mins = (sleepMode as SleepTimerMode.Minutes).minutes
-                        if (isTraditional) "自訂時間（${mins} 分鐘）" else "自定义时间（${mins} 分钟）"
+                        if (isTraditional) "自訂時間（${formatMinutesLabel(mins, true)}）" else "自定义时间（${formatMinutesLabel(mins, false)}）"
                     } else {
                         if (isTraditional) "自訂時間…" else "自定义时间…"
                     }
@@ -1526,54 +1579,139 @@ private fun SleepTimerSheet(
                         fontWeight = if (isCustomActive) FontWeight.SemiBold else FontWeight.Normal,
                         color = if (isCustomActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
-                },
-                trailingContent = {
-                    if (isCustomActive) {
-                        Icon(
-                            Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                },
-                modifier = Modifier.clickable { showCustomDialog = true }
-            )
-        }
-    }
-
-    if (showCustomDialog) {
-        var input by remember { mutableStateOf("") }
-        val parsed = input.toIntOrNull()
-        val valid = parsed != null && parsed in 1..360
-
-        AlertDialog(
-            onDismissRequest = { showCustomDialog = false },
-            title = { Text(if (isTraditional) "自訂睡眠定時" else "自定义睡眠定时") },
-            text = {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { s -> input = s.filter { it.isDigit() }.take(3) },
-                    label = { Text(if (isTraditional) "分鐘數（1–360）" else "分钟数（1–360）") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = valid,
-                    onClick = {
-                        showCustomDialog = false
-                        if (parsed != null) onSelectMode(SleepTimerMode.Minutes(parsed))
-                    }
-                ) { Text(if (isTraditional) "確定" else "确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCustomDialog = false }) {
-                    Text("取消")
                 }
             }
-        )
+        } else {
+            // Option 2: Large readout + estimated stop time + slider & ±5 min buttons + quick chips
+            val stopTimeText = remember(customMinutes) {
+                val target = LocalTime.now().plusMinutes(customMinutes.toLong())
+                target.format(DateTimeFormatter.ofPattern("HH:mm"))
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = if (isTraditional) "自訂睡眠定時" else "自定义睡眠定时",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.Start)
+                )
+                Spacer(Modifier.height(18.dp))
+
+                Text(
+                    text = formatMinutesLabel(customMinutes, isTraditional),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (isTraditional) "將在 $stopTimeText 自動停止播放" else "将在 $stopTimeText 自动停止播放",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(Modifier.height(20.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            val next = (customMinutes - 5).coerceAtLeast(5)
+                            if (next != customMinutes) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                customMinutes = next
+                            }
+                        },
+                        enabled = customMinutes > 5,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(if (isTraditional) "-5分" else "-5分", maxLines = 1)
+                    }
+                    Slider(
+                        state = customSliderState,
+                        onValueChange = { raw ->
+                            val snapped = (round(raw / 5f).roundToInt() * 5).coerceIn(5, 180)
+                            customSliderState.value = snapped.toFloat()
+                            if (snapped != customMinutes) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                customMinutes = snapped
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            val next = (customMinutes + 5).coerceAtMost(180)
+                            if (next != customMinutes) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                customMinutes = next
+                            }
+                        },
+                        enabled = customMinutes < 180,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(if (isTraditional) "+5分" else "+5分", maxLines = 1)
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                val quickMins = listOf(10, 20, 45, 90)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    quickMins.forEach { m ->
+                        FilterChip(
+                            selected = customMinutes == m,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                customMinutes = m
+                            },
+                            label = {
+                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Text("${m}分", maxLines = 1)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(20.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { showCustomPicker = false }) {
+                        Text("返回")
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { onSelectMode(SleepTimerMode.Minutes(customMinutes)) }) {
+                        Text(if (isTraditional) "確定" else "确定")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatMinutesLabel(totalMinutes: Int, isTraditional: Boolean): String {
+    val hrs = totalMinutes / 60
+    val mins = totalMinutes % 60
+    val hrUnit = if (isTraditional) "小時" else "小时"
+    val minUnit = if (isTraditional) "分鐘" else "分钟"
+    return when {
+        hrs > 0 && mins > 0 -> "$hrs $hrUnit $mins $minUnit"
+        hrs > 0 -> "$hrs $hrUnit"
+        else -> "$mins $minUnit"
     }
 }
 

@@ -1,5 +1,6 @@
 package io.github.yzqb.chineseaudiobible.ui.bookmarks
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -94,6 +95,10 @@ fun BookmarksScreen(
     fun exitSelectionMode() {
         selectionMode = false
         selectedIds = emptySet()
+    }
+
+    BackHandler(enabled = selectionMode) {
+        exitSelectionMode()
     }
 
     Scaffold(
@@ -394,7 +399,7 @@ private fun BookmarkRowCard(
                 Text(
                     text = item.text(isTc),
                     fontSize = settings.fontSizeSp.sp,
-                    lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
+                    lineHeight = settings.effectiveLineHeightSp().sp,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )

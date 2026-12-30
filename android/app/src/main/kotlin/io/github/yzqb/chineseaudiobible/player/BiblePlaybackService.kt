@@ -39,7 +39,7 @@ class BiblePlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var mediaSession: MediaSession? = null
     @Volatile
-    private var currentSeekIncrementSec: Int = 5
+    private var currentSeekIncrementSec: Int = 10
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {

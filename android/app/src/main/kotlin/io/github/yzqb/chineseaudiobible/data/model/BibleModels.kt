@@ -133,16 +133,22 @@ data class AppSettings(
     val paletteStyle: ColorPaletteStyle = ColorPaletteStyle.STANDARD,
     val audioSource: AudioDownloadSource = AudioDownloadSource.GITHUB,
     val fontSizeSp: Float = 18f,
-    val lineHeightMultiplier: Float = 1.7f,
+    val lineHeightMultiplier: Float = 1.5f,
     val pageMargin: PageMarginSize = PageMarginSize.MEDIUM,
     val showProperNameUnderline: Boolean = true,
     val showCrossRefs: Boolean = true,
     val playbackSpeed: Float = 1.0f,
-    val seekIncrementSeconds: Int = 5,
+    val seekIncrementSeconds: Int = 10,
     val autoContinueNextChapter: Boolean = true,
     val autoScrollToActiveVerse: Boolean = true,
     val lastBookId: Int = 1,
     val lastChapter: Int = 1,
     val lastVerse: Int = 1,
     val lastPositionMs: Long = 0L
-)
+) {
+    /** Maps user-facing 1.0x..2.0x spacing to safe CJK visual line height (1.25em..2.15em). */
+    fun effectiveLineHeightSp(): Float {
+        val visualMult = 1.25f + (lineHeightMultiplier.coerceIn(1.0f, 2.0f) - 1.0f) * 0.90f
+        return fontSizeSp * visualMult
+    }
+}

@@ -1,6 +1,9 @@
 package io.github.yzqb.chineseaudiobible.ui
 
 import android.app.Application
+import android.app.LocaleManager
+import android.os.Build
+import android.os.LocaleList
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.yzqb.chineseaudiobible.AudioBibleApp
@@ -92,10 +95,21 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: Job? = null
     private var highlightClearJob: Job? = null
 
+    var settingsScrollIndex: Int = 0
+        private set
+    var settingsScrollOffset: Int = 0
+        private set
+
+    fun saveSettingsScrollPosition(index: Int, offset: Int) {
+        settingsScrollIndex = index.coerceAtLeast(0)
+        settingsScrollOffset = offset.coerceAtLeast(0)
+    }
+
     init {
         viewModelScope.launch {
             val books = bibleDb.getAllBooks()
             val initialSettings = prefs.settingsFlow.first()
+            applyAppLocale(initialSettings.isTraditional)
             _readerState.update { it.copy(books = books) }
             loadChapter(
                 bookId = initialSettings.lastBookId,
@@ -222,39 +236,53 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         _readerState.update { it.copy(jumpBackStack = emptyList()) }
     }
 
-    fun goToPreviousChapter() {
+    fun goToPreviousChapter(syncAudio: Boolean = true) {
         val state = _readerState.value
-        val book = state.currentBook ?: return
-        val wasPlaying = playbackState.value.isPlaying
-        val target: Pair<Int, Int> = if (state.currentChapter > 1) {
-            book.id to (state.currentChapter - 1)
-        } else if (book.id > 1) {
-            val prevBook = state.books.firstOrNull { it.id == book.id - 1 } ?: return
+        val pb = playbackState.value
+        val wasPlaying = pb.isPlaying
+        val baseBookId = if (syncAudio && pb.playingBookId != null) pb.playingBookId else state.currentBook?.id ?: return
+        val baseChapter = if (syncAudio && pb.playingBookId != null && pb.playingChapter != null) pb.playingChapter else state.currentChapter
+        val baseBook = state.books.firstOrNull { it.id == baseBookId } ?: state.currentBook ?: return
+        val target: Pair<Int, Int> = if (baseChapter > 1) {
+            baseBook.id to (baseChapter - 1)
+        } else if (baseBook.id > 1) {
+            val prevBook = state.books.firstOrNull { it.id == baseBook.id - 1 } ?: return
             prevBook.id to prevBook.chapterCount
         } else {
             return
         }
         loadChapter(target.first, target.second, scrollToVerse = 1)
-        if (wasPlaying) {
-            player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional)
+        if (syncAudio && wasPlaying) {
+            player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional, autoPlay = true)
         }
     }
 
-    fun goToNextChapter() {
+    fun goToNextChapter(syncAudio: Boolean = true) {
         val state = _readerState.value
-        val book = state.currentBook ?: return
-        val wasPlaying = playbackState.value.isPlaying
-        val target: Pair<Int, Int> = if (state.currentChapter < book.chapterCount) {
-            book.id to (state.currentChapter + 1)
-        } else if (book.id < 66) {
-            (book.id + 1) to 1
+        val pb = playbackState.value
+        val wasPlaying = pb.isPlaying
+        val baseBookId = if (syncAudio && pb.playingBookId != null) pb.playingBookId else state.currentBook?.id ?: return
+        val baseChapter = if (syncAudio && pb.playingBookId != null && pb.playingChapter != null) pb.playingChapter else state.currentChapter
+        val baseBook = state.books.firstOrNull { it.id == baseBookId } ?: state.currentBook ?: return
+        val target: Pair<Int, Int> = if (baseChapter < baseBook.chapterCount) {
+            baseBook.id to (baseChapter + 1)
+        } else if (baseBook.id < 66) {
+            (baseBook.id + 1) to 1
         } else {
             return
         }
         loadChapter(target.first, target.second, scrollToVerse = 1)
-        if (wasPlaying) {
-            player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional)
+        if (syncAudio && wasPlaying) {
+            player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional, autoPlay = true)
         }
+    }
+
+    fun jumpToPlayingChapter() {
+        val pb = playbackState.value
+        val bid = pb.playingBookId ?: return
+        val ch = pb.playingChapter ?: return
+        val targetVerse = pb.activeVerse?.coerceAtLeast(1) ?: 1
+        loadChapter(bid, ch, scrollToVerse = targetVerse, highlightVerse = null)
     }
 
     fun hasBookAudio(bookId: Int): Boolean = audioManager.hasBookAudio(bookId)
@@ -363,7 +391,18 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     // Settings
     fun setTraditional(isTc: Boolean) {
+        applyAppLocale(isTc)
         viewModelScope.launch { prefs.setTraditional(isTc) }
+    }
+
+    private fun applyAppLocale(isTc: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val lm = app.getSystemService(LocaleManager::class.java)
+            val tag = if (isTc) "zh-Hant" else "zh-Hans"
+            if (lm != null && lm.applicationLocales.toLanguageTags() != tag) {
+                lm.applicationLocales = LocaleList.forLanguageTags(tag)
+            }
+        }
     }
 
     fun setThemeMode(mode: AppThemeMode) {
@@ -379,7 +418,11 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAudioSource(source: AudioDownloadSource) {
+        val changed = settings.value.audioSource != source
         viewModelScope.launch { prefs.setAudioSource(source) }
+        if (changed) {
+            audioManager.switchSourceIfDownloading(source)
+        }
     }
 
     fun setSeekIncrementSeconds(seconds: Int) {
@@ -401,7 +444,7 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
     fun resetTypographyDefaults() {
         viewModelScope.launch {
             prefs.setFontSizeSp(18f)
-            prefs.setLineHeightMultiplier(1.7f)
+            prefs.setLineHeightMultiplier(1.5f)
             prefs.setPageMargin(PageMarginSize.MEDIUM)
         }
     }

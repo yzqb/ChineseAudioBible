@@ -59,15 +59,15 @@ class UserPreferences(private val context: Context) {
             audioSource = p[Keys.AUDIO_SOURCE]?.let { name ->
                 AudioDownloadSource.entries.firstOrNull { it.name == name }
             } ?: AudioDownloadSource.GITHUB,
-            fontSizeSp = (p[Keys.FONT_SIZE_SP] ?: 18f).roundToInt().toFloat().coerceIn(14f, 30f),
-            lineHeightMultiplier = snapLineHeight(p[Keys.LINE_HEIGHT_MULT] ?: 1.7f),
+            fontSizeSp = snapFontSize(p[Keys.FONT_SIZE_SP] ?: 18f),
+            lineHeightMultiplier = snapLineHeight(p[Keys.LINE_HEIGHT_MULT] ?: 1.5f),
             pageMargin = p[Keys.PAGE_MARGIN]?.let { name ->
                 PageMarginSize.entries.firstOrNull { it.name == name }
             } ?: PageMarginSize.MEDIUM,
             showProperNameUnderline = p[Keys.SHOW_PROPER_NAME_UNDERLINE] ?: true,
             showCrossRefs = p[Keys.SHOW_CROSS_REFS] ?: true,
             playbackSpeed = (p[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.5f),
-            seekIncrementSeconds = normalizeSeekIncrement(p[Keys.SEEK_INCREMENT_SEC] ?: 5),
+            seekIncrementSeconds = normalizeSeekIncrement(p[Keys.SEEK_INCREMENT_SEC] ?: 10),
             autoContinueNextChapter = p[Keys.AUTO_CONTINUE] ?: true,
             autoScrollToActiveVerse = p[Keys.AUTO_SCROLL] ?: true,
             lastBookId = p[Keys.LAST_BOOK_ID] ?: 1,
@@ -98,7 +98,7 @@ class UserPreferences(private val context: Context) {
     }
 
     suspend fun setFontSizeSp(sp: Float) {
-        context.dataStore.edit { it[Keys.FONT_SIZE_SP] = sp.roundToInt().toFloat().coerceIn(14f, 30f) }
+        context.dataStore.edit { it[Keys.FONT_SIZE_SP] = snapFontSize(sp) }
     }
 
     suspend fun setLineHeightMultiplier(mult: Float) {
@@ -125,8 +125,13 @@ class UserPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.SEEK_INCREMENT_SEC] = normalizeSeekIncrement(seconds) }
     }
 
+    private fun snapFontSize(sp: Float): Float {
+        val stepIndex = round((sp - 14f) / 2f).toInt().coerceIn(0, 8)
+        return (14 + stepIndex * 2).toFloat()
+    }
+
     private fun snapLineHeight(mult: Float): Float {
-        return (round(mult * 10f) / 10f).coerceIn(1.4f, 2.2f)
+        return (round(mult * 10f) / 10f).coerceIn(1.0f, 2.0f)
     }
 
     private fun normalizeSeekIncrement(seconds: Int): Int {
