@@ -17,6 +17,7 @@ import io.github.yzqb.chineseaudiobible.data.model.ChapterInfo
 import io.github.yzqb.chineseaudiobible.data.model.ColorPaletteStyle
 import io.github.yzqb.chineseaudiobible.data.model.PageMarginSize
 import io.github.yzqb.chineseaudiobible.data.model.SearchResult
+import io.github.yzqb.chineseaudiobible.data.model.StreamCacheLimit
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.data.model.Verse
 import io.github.yzqb.chineseaudiobible.player.PlaybackUiState
@@ -111,6 +112,7 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
             val books = bibleDb.getAllBooks()
             val initialSettings = prefs.settingsFlow.first()
             applyAppLocale(initialSettings.isTraditional)
+            audioManager.setStreamCacheLimitBytes(initialSettings.streamCacheLimit.maxBytes)
             _readerState.update { it.copy(books = books) }
             loadChapter(
                 bookId = initialSettings.lastBookId,
@@ -493,5 +495,10 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearStreamCache() {
         audioManager.clearStreamCache()
+    }
+
+    fun setStreamCacheLimit(limit: StreamCacheLimit) {
+        audioManager.setStreamCacheLimitBytes(limit.maxBytes)
+        viewModelScope.launch { prefs.setStreamCacheLimit(limit) }
     }
 }

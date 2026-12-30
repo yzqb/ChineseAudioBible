@@ -26,6 +26,18 @@ enum class AudioDownloadSource {
     GH_PROXY
 }
 
+enum class StreamCacheLimit(val maxBytes: Long) {
+    MB_100(100L * 1024 * 1024),
+    MB_300(300L * 1024 * 1024),
+    UNLIMITED(Long.MAX_VALUE);
+
+    fun label(): String = when (this) {
+        MB_100 -> "100 MB"
+        MB_300 -> "300 MB"
+        UNLIMITED -> "不限"
+    }
+}
+
 enum class PageMarginSize(
     val startDp: Int,
     val endDp: Int,
@@ -137,6 +149,7 @@ data class AppSettings(
     val useDynamicColor: Boolean = true,
     val paletteStyle: ColorPaletteStyle = ColorPaletteStyle.STANDARD,
     val audioSource: AudioDownloadSource = AudioDownloadSource.GITHUB,
+    val streamCacheLimit: StreamCacheLimit = StreamCacheLimit.MB_100,
     val fontSizeSp: Float = 18f,
     val lineHeightMultiplier: Float = 1.4f,
     val pageMargin: PageMarginSize = PageMarginSize.MEDIUM,

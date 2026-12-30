@@ -67,6 +67,9 @@ class AudioPackManager(private val context: Context) {
     @Volatile
     private var activePlayingFileName: String? = null
 
+    @Volatile
+    private var maxStreamCacheBytes: Long = DEFAULT_STREAM_CACHE_BYTES
+
     private val _otStatus = MutableStateFlow<PackStatus>(PackStatus.NotInstalled())
     val otStatus: StateFlow<PackStatus> = _otStatus.asStateFlow()
 
@@ -77,7 +80,15 @@ class AudioPackManager(private val context: Context) {
     val streamCacheBytes: StateFlow<Long> = _streamCacheBytes.asStateFlow()
 
     companion object {
-        const val MAX_STREAM_CACHE_BYTES = 100L * 1024 * 1024 // 100 MB LRU cap (~200+ chapters)
+        const val DEFAULT_STREAM_CACHE_BYTES = 100L * 1024 * 1024
+    }
+
+    fun setStreamCacheLimitBytes(limitBytes: Long) {
+        maxStreamCacheBytes = limitBytes.coerceAtLeast(10L * 1024 * 1024)
+        scope.launch {
+            evictStreamCacheIfNeeded()
+            refreshStreamCacheSize()
+        }
     }
 
     init {
@@ -254,15 +265,17 @@ class AudioPackManager(private val context: Context) {
     }
 
     private fun evictStreamCacheIfNeeded() {
+        val limit = maxStreamCacheBytes
+        if (limit == Long.MAX_VALUE) return
         val files = streamCacheDir.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".opus", ignoreCase = true) }
             ?: return
         var total = files.sumOf { it.length() }
-        if (total <= MAX_STREAM_CACHE_BYTES) return
+        if (total <= limit) return
 
         val sortedOldest = files.sortedBy { it.lastModified() }
         for (f in sortedOldest) {
-            if (total <= MAX_STREAM_CACHE_BYTES) break
+            if (total <= limit) break
             if (f.name == activePlayingFileName) continue
             val len = f.length()
             if (f.delete()) {

@@ -61,6 +61,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -74,6 +76,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -101,11 +104,14 @@ import io.github.yzqb.chineseaudiobible.data.model.AppThemeMode
 import io.github.yzqb.chineseaudiobible.data.model.AudioDownloadSource
 import io.github.yzqb.chineseaudiobible.data.model.ColorPaletteStyle
 import io.github.yzqb.chineseaudiobible.data.model.PageMarginSize
+import io.github.yzqb.chineseaudiobible.data.model.StreamCacheLimit
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
 import io.github.yzqb.chineseaudiobible.ui.components.ExpressiveConnectedButtonGroup
 import io.github.yzqb.chineseaudiobible.ui.components.JustifiedScriptureText
+import io.github.yzqb.chineseaudiobible.ui.components.SwipeableSnackbarHost
 import io.github.yzqb.chineseaudiobible.ui.reader.RichScriptureParser
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.round
 import kotlin.math.roundToInt
@@ -123,6 +129,8 @@ fun SettingsScreen(
     val isTc = settings.isTraditional
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     var showLicenseDialog by remember { mutableStateOf(false) }
@@ -178,6 +186,7 @@ fun SettingsScreen(
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        snackbarHost = { SwipeableSnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
@@ -222,57 +231,6 @@ fun SettingsScreen(
                     onPause = { viewModel.pausePackDownload(Testament.NT) },
                     onDelete = { pendingDeletePack = AudioPackConfig.NT }
                 )
-                Spacer(Modifier.height(10.dp))
-                Surface(
-                    shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (isTc) "線上試聽快取" else "在线试听缓存",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                val cacheMb = streamCacheBytes / (1024.0 * 1024.0)
-                                Text(
-                                    text = if (streamCacheBytes > 0L) {
-                                        if (isTc) "已使用 %.1f MB（上限 100 MB）".format(cacheMb)
-                                        else "已使用 %.1f MB（上限 100 MB）".format(cacheMb)
-                                    } else {
-                                        if (isTc) "暫無快取 · 支援線上即點即播" else "暂无缓存 · 支持在线即点即播"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.clearStreamCache()
-                                },
-                                enabled = streamCacheBytes > 0L
-                            ) {
-                                Text(if (isTc) "清除" else "清除")
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = if (isTc) {
-                                "離線包下載完成後會自動改用離線播放，並自動清理重複快取。"
-                            } else {
-                                "离线包下载完成后会自动改用离线播放，并自动清理重复缓存。"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
                 Spacer(Modifier.height(10.dp))
                 Surface(
                     shape = MaterialTheme.shapes.large,
@@ -683,7 +641,91 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 5: About (Material 3 Expressive segmented list items)
+            // Section 5: Online Stream Cache
+            item {
+                SectionHeader(if (isTc) "線上快取" else "在线缓存")
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            Text(
+                                text = if (isTc) "快取上限" else "缓存上限",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            ExpressiveConnectedButtonGroup(
+                                options = StreamCacheLimit.entries.map { it to it.label() },
+                                selected = settings.streamCacheLimit,
+                                onSelect = { limit ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.setStreamCacheLimit(limit)
+                                }
+                            )
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp))
+                        val hasCache = streamCacheBytes > 0L
+                        val cacheMb = streamCacheBytes / (1024.0 * 1024.0)
+                        val disabledAlpha = 0.38f
+                        ListItem(
+                            onClick = {
+                                if (hasCache) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.clearStreamCache()
+                                    scope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        snackbarHostState.showSnackbar(
+                                            message = if (isTc) "已清除線上快取" else "已清除在线缓存",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                    }
+                                }
+                            },
+                            enabled = hasCache,
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = if (hasCache) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = disabledAlpha)
+                                    }
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    text = if (hasCache) {
+                                        "已使用 %.1f MB".format(cacheMb)
+                                    } else {
+                                        if (isTc) "目前無快取" else "当前无缓存"
+                                    },
+                                    color = if (hasCache) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = disabledAlpha)
+                                    }
+                                )
+                            }
+                        ) {
+                            Text(
+                                text = if (isTc) "清除線上快取" else "清除在线缓存",
+                                color = if (hasCache) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = disabledAlpha)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Section 6: About (Material 3 Expressive segmented list items)
             item {
                 SectionHeader(if (isTc) "關於" else "关于")
                 Spacer(Modifier.height(8.dp))
