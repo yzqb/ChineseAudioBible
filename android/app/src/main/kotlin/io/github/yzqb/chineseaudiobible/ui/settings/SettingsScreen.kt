@@ -3,7 +3,7 @@ package io.github.yzqb.chineseaudiobible.ui.settings
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,11 +18,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -30,12 +30,13 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,18 +44,16 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,9 +61,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,8 +75,14 @@ import io.github.yzqb.chineseaudiobible.audio.PackStatus
 import io.github.yzqb.chineseaudiobible.data.model.AppThemeMode
 import io.github.yzqb.chineseaudiobible.data.model.AudioDownloadSource
 import io.github.yzqb.chineseaudiobible.data.model.ColorPaletteStyle
+import io.github.yzqb.chineseaudiobible.data.model.PageMarginSize
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
+import io.github.yzqb.chineseaudiobible.ui.components.ExpressiveConnectedButtonGroup
+import io.github.yzqb.chineseaudiobible.ui.reader.RichScriptureParser
+import kotlin.math.abs
+import kotlin.math.round
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -89,10 +95,38 @@ fun SettingsScreen(
     val ntStatus by viewModel.ntPackStatus.collectAsStateWithLifecycle()
     val isTc = settings.isTraditional
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     var showLicenseDialog by remember { mutableStateOf(false) }
-    var showCustomSeekDialog by remember { mutableStateOf(false) }
+    var pendingDeletePack by remember { mutableStateOf<AudioPackSpec?>(null) }
+
+    // Non-deprecated SliderState for discrete font size (14..30 step 1) & line height (1.4..2.2 step 0.1)
+    val fontSliderState = remember {
+        SliderState(
+            value = settings.fontSizeSp.roundToInt().toFloat().coerceIn(14f, 30f),
+            steps = 15,
+            trackRange = 14f..30f
+        )
+    }
+    LaunchedEffect(settings.fontSizeSp) {
+        if (!fontSliderState.isDragging) {
+            fontSliderState.value = settings.fontSizeSp.roundToInt().toFloat().coerceIn(14f, 30f)
+        }
+    }
+
+    val lineSliderState = remember {
+        SliderState(
+            value = settings.lineHeightMultiplier.coerceIn(1.4f, 2.2f),
+            steps = 7,
+            trackRange = 1.4f..2.2f
+        )
+    }
+    LaunchedEffect(settings.lineHeightMultiplier) {
+        if (!lineSliderState.isDragging) {
+            lineSliderState.value = settings.lineHeightMultiplier.coerceIn(1.4f, 2.2f)
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -113,7 +147,7 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Section 1: Offline Audio Packs (OT before NT, clean titles, GitHub / gh-proxy switch)
+            // Section 1: Offline Audio Packs
             item {
                 SectionHeader(if (isTc) "離線音訊包" else "离线音频包")
                 Spacer(Modifier.height(8.dp))
@@ -123,7 +157,7 @@ fun SettingsScreen(
                     isTraditional = isTc,
                     onDownload = { viewModel.startPackDownload(Testament.OT) },
                     onPause = { viewModel.pausePackDownload(Testament.OT) },
-                    onDelete = { viewModel.deletePack(Testament.OT) }
+                    onDelete = { pendingDeletePack = AudioPackConfig.OT }
                 )
                 Spacer(Modifier.height(10.dp))
                 AudioPackCard(
@@ -132,7 +166,7 @@ fun SettingsScreen(
                     isTraditional = isTc,
                     onDownload = { viewModel.startPackDownload(Testament.NT) },
                     onPause = { viewModel.pausePackDownload(Testament.NT) },
-                    onDelete = { viewModel.deletePack(Testament.NT) }
+                    onDelete = { pendingDeletePack = AudioPackConfig.NT }
                 )
                 Spacer(Modifier.height(10.dp))
                 Surface(
@@ -146,18 +180,14 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(Modifier.height(8.dp))
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            SegmentedButton(
-                                selected = settings.audioSource == AudioDownloadSource.GITHUB,
-                                onClick = { viewModel.setAudioSource(AudioDownloadSource.GITHUB) },
-                                shape = SegmentedButtonDefaults.itemShape(0, 2)
-                            ) { Text("GitHub") }
-                            SegmentedButton(
-                                selected = settings.audioSource == AudioDownloadSource.GH_PROXY,
-                                onClick = { viewModel.setAudioSource(AudioDownloadSource.GH_PROXY) },
-                                shape = SegmentedButtonDefaults.itemShape(1, 2)
-                            ) { Text(if (isTc) "鏡像加速 (gh-proxy)" else "镜像加速 (gh-proxy)") }
-                        }
+                        ExpressiveConnectedButtonGroup(
+                            options = listOf(
+                                AudioDownloadSource.GITHUB to "GitHub",
+                                AudioDownloadSource.GH_PROXY to (if (isTc) "鏡像加速 (gh-proxy)" else "镜像加速 (gh-proxy)")
+                            ),
+                            selected = settings.audioSource,
+                            onSelect = { viewModel.setAudioSource(it) }
+                        )
                     }
                 }
             }
@@ -177,20 +207,15 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(Modifier.height(8.dp))
-                        val themeOptions = listOf(
-                            AppThemeMode.SYSTEM to (if (isTc) "跟隨系統" else "跟随系统"),
-                            AppThemeMode.LIGHT to (if (isTc) "淺色" else "浅色"),
-                            AppThemeMode.DARK to (if (isTc) "深色" else "深色")
+                        ExpressiveConnectedButtonGroup(
+                            options = listOf(
+                                AppThemeMode.SYSTEM to (if (isTc) "跟隨系統" else "跟随系统"),
+                                AppThemeMode.LIGHT to (if (isTc) "淺色" else "浅色"),
+                                AppThemeMode.DARK to (if (isTc) "深色" else "深色")
+                            ),
+                            selected = settings.themeMode,
+                            onSelect = { viewModel.setThemeMode(it) }
                         )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            themeOptions.forEachIndexed { idx, (mode, label) ->
-                                SegmentedButton(
-                                    selected = settings.themeMode == mode,
-                                    onClick = { viewModel.setThemeMode(mode) },
-                                    shape = SegmentedButtonDefaults.itemShape(idx, themeOptions.size)
-                                ) { Text(label) }
-                            }
-                        }
 
                         if (supportsDynamicColor) {
                             Spacer(Modifier.height(12.dp))
@@ -208,18 +233,14 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Spacer(Modifier.height(8.dp))
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                SegmentedButton(
-                                    selected = settings.paletteStyle == ColorPaletteStyle.STANDARD,
-                                    onClick = { viewModel.setPaletteStyle(ColorPaletteStyle.STANDARD) },
-                                    shape = SegmentedButtonDefaults.itemShape(0, 2)
-                                ) { Text(if (isTc) "標準" else "标准") }
-                                SegmentedButton(
-                                    selected = settings.paletteStyle == ColorPaletteStyle.EYE_CARE,
-                                    onClick = { viewModel.setPaletteStyle(ColorPaletteStyle.EYE_CARE) },
-                                    shape = SegmentedButtonDefaults.itemShape(1, 2)
-                                ) { Text(if (isTc) "護眼" else "护眼") }
-                            }
+                            ExpressiveConnectedButtonGroup(
+                                options = listOf(
+                                    ColorPaletteStyle.STANDARD to (if (isTc) "標準" else "标准"),
+                                    ColorPaletteStyle.EYE_CARE to (if (isTc) "護眼" else "护眼")
+                                ),
+                                selected = settings.paletteStyle,
+                                onSelect = { viewModel.setPaletteStyle(it) }
+                            )
                         }
                     }
                 }
@@ -240,115 +261,232 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(Modifier.height(8.dp))
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            SegmentedButton(
-                                selected = !isTc,
-                                onClick = { viewModel.setTraditional(false) },
-                                shape = SegmentedButtonDefaults.itemShape(0, 2)
-                            ) { Text(if (isTc) "簡體中文" else "简体中文") }
-                            SegmentedButton(
-                                selected = isTc,
-                                onClick = { viewModel.setTraditional(true) },
-                                shape = SegmentedButtonDefaults.itemShape(1, 2)
-                            ) { Text(if (isTc) "繁體中文" else "繁体中文") }
-                        }
+                        ExpressiveConnectedButtonGroup(
+                            options = listOf(
+                                false to (if (isTc) "簡體中文" else "简体中文"),
+                                true to (if (isTc) "繁體中文" else "繁体中文")
+                            ),
+                            selected = isTc,
+                            onSelect = { viewModel.setTraditional(it) }
+                        )
 
                         Spacer(Modifier.height(16.dp))
+
+                        // Unified Live Typography Preview Card
+                        val isTypographyModified =
+                            settings.fontSizeSp.roundToInt() != 18 ||
+                                abs(settings.lineHeightMultiplier - 1.7f) > 0.01f ||
+                                settings.pageMargin != PageMarginSize.MEDIUM
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isTc) "排版預覽" else "排版预览",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            if (isTypographyModified) {
+                                TextButton(
+                                    onClick = { viewModel.resetTypographyDefaults() },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                ) {
+                                    Text(if (isTc) "恢復預設" else "恢复默认")
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+
+                        val previewPad by animateDpAsState(
+                            targetValue = settings.pageMargin.dp.dp,
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                            label = "preview_margin"
+                        )
+                        val selahColor = MaterialTheme.colorScheme.tertiary
+                        val footnoteColor = MaterialTheme.colorScheme.primary
+                        val sampleRich = if (isTc) {
+                            "起初，神創造天地。{{pn}}約書亞{{/pn}}在{{pn}}基遍{{/pn}}對{{pn}}以色列{{/pn}}人禱告，地是空虛混沌，淵面黑暗。"
+                        } else {
+                            "起初，神创造天地。{{pn}}约书亚{{/pn}}在{{pn}}基遍{{/pn}}对{{pn}}以色列{{/pn}}人祷告，地是空虚混沌，渊面黑暗。"
+                        }
+                        val previewText = remember(sampleRich, settings.showProperNameUnderline, selahColor, footnoteColor) {
+                            RichScriptureParser.buildVerseAnnotatedString(
+                                rich = sampleRich,
+                                showProperNameUnderline = settings.showProperNameUnderline,
+                                selahColor = selahColor,
+                                footnoteColor = footnoteColor
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = previewText,
+                                fontSize = settings.fontSizeSp.sp,
+                                lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = previewPad, vertical = 14.dp)
+                            )
+                        }
+
+                        // Font Size (14..30, step 1, no "sp" jargon)
+                        Spacer(Modifier.height(16.dp))
+                        val currentFontInt = settings.fontSizeSp.roundToInt()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = if (isTc) "經文字號" else "经文字号",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "${settings.fontSizeSp.toInt()} sp",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = if (isTc) "$currentFontInt 號" else "$currentFontInt 号",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        Slider(
-                            value = settings.fontSizeSp,
-                            onValueChange = { viewModel.setFontSizeSp(it) },
-                            valueRange = 14f..28f
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = if (isTc) {
-                                    "起初，神創造天地。地是空虛混沌，淵面黑暗；神的靈運行在水面上。"
-                                } else {
-                                    "起初，神创造天地。地是空虚混沌，渊面黑暗；神的灵运行在水面上。"
-                                },
-                                fontSize = settings.fontSizeSp.sp,
-                                lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-
-                        Spacer(Modifier.height(14.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    val next = (currentFontInt - 1).coerceAtLeast(14)
+                                    if (next != currentFontInt) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setFontSizeSp(next.toFloat())
+                                    }
+                                },
+                                enabled = currentFontInt > 14,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "减小字号", modifier = Modifier.size(18.dp))
+                            }
+                            Slider(
+                                state = fontSliderState,
+                                onValueChange = { raw ->
+                                    val snapped = raw.roundToInt()
+                                    fontSliderState.value = snapped.toFloat()
+                                    if (snapped != currentFontInt) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setFontSizeSp(snapped.toFloat())
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalIconButton(
+                                onClick = {
+                                    val next = (currentFontInt + 1).coerceAtMost(30)
+                                    if (next != currentFontInt) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setFontSizeSp(next.toFloat())
+                                    }
+                                },
+                                enabled = currentFontInt < 30,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "增大字号", modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        // Line Height (1.4x..2.2x, step 0.1x)
+                        Spacer(Modifier.height(12.dp))
+                        val currentLineTenth = round(settings.lineHeightMultiplier * 10f).roundToInt()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = if (isTc) "行距倍數" else "行距倍数",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "%.2fx".format(settings.lineHeightMultiplier),
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "%.1fx".format(currentLineTenth / 10f),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        Slider(
-                            value = settings.lineHeightMultiplier,
-                            onValueChange = { viewModel.setLineHeightMultiplier(it) },
-                            valueRange = 1.4f..2.0f
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    val next = (currentLineTenth - 1).coerceAtLeast(14)
+                                    if (next != currentLineTenth) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setLineHeightMultiplier(next / 10f)
+                                    }
+                                },
+                                enabled = currentLineTenth > 14,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "减小行距", modifier = Modifier.size(18.dp))
+                            }
+                            Slider(
+                                state = lineSliderState,
+                                onValueChange = { raw ->
+                                    val snappedTenth = round(raw * 10f).roundToInt().coerceIn(14, 22)
+                                    lineSliderState.value = snappedTenth / 10f
+                                    if (snappedTenth != currentLineTenth) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setLineHeightMultiplier(snappedTenth / 10f)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilledTonalIconButton(
+                                onClick = {
+                                    val next = (currentLineTenth + 1).coerceAtMost(22)
+                                    if (next != currentLineTenth) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.setLineHeightMultiplier(next / 10f)
+                                    }
+                                },
+                                enabled = currentLineTenth < 22,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "增大行距", modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        // Horizontal Page Margin (Text Column Width)
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = if (isTc) "左右邊距" else "左右边距",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        ExpressiveConnectedButtonGroup(
+                            options = PageMarginSize.entries.map { it to it.label(isTc) },
+                            selected = settings.pageMargin,
+                            onSelect = { viewModel.setPageMargin(it) }
                         )
 
-                        Spacer(Modifier.height(12.dp))
+                        // Seek Increment (5s / 10s / 15s only, default 5s)
+                        Spacer(Modifier.height(14.dp))
                         Text(
                             text = if (isTc) "快退 / 快進時長" else "快退 / 快进时长",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Spacer(Modifier.height(8.dp))
-                        val seekPresets = listOf(5, 10, 15)
-                        val isCustomSeek = settings.seekIncrementSeconds !in seekPresets
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            seekPresets.forEach { sec ->
-                                FilterChip(
-                                    selected = settings.seekIncrementSeconds == sec,
-                                    onClick = { viewModel.setSeekIncrementSeconds(sec) },
-                                    label = { Text("${sec}秒", maxLines = 1) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            FilterChip(
-                                selected = isCustomSeek,
-                                onClick = { showCustomSeekDialog = true },
-                                label = {
-                                    Text(
-                                        text = if (isCustomSeek) {
-                                            "${settings.seekIncrementSeconds}秒"
-                                        } else {
-                                            if (isTc) "自訂" else "自定义"
-                                        },
-                                        maxLines = 1
-                                    )
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        ExpressiveConnectedButtonGroup(
+                            options = listOf(5 to "5 秒", 10 to "10 秒", 15 to "15 秒"),
+                            selected = settings.seekIncrementSeconds,
+                            onSelect = { viewModel.setSeekIncrementSeconds(it) }
+                        )
 
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
                         SettingSwitchRow(
                             title = if (isTc) "顯示人名地名專名線" else "显示人名地名专名线",
                             checked = settings.showProperNameUnderline,
@@ -373,7 +511,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 4: About (Localized Chinese)
+            // Section 4: About (Material 3 1.5.0 non-deprecated ListItem)
             item {
                 SectionHeader(if (isTc) "關於" else "关于")
                 Spacer(Modifier.height(8.dp))
@@ -386,14 +524,18 @@ fun SettingsScreen(
                         ListItem(
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             leadingContent = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                            headlineContent = { Text(if (isTc) "有聲聖經" else "有声圣经") },
-                            supportingContent = { Text("v${BuildConfig.VERSION_NAME}") }
-                        )
+                            supportingContent = { Text("v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})") }
+                        ) {
+                            Text(if (isTc) "有聲聖經" else "有声圣经")
+                        }
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ListItem(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AudioPackConfig.REPO_URL))
+                                context.startActivity(intent)
+                            },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             leadingContent = { Icon(Icons.Rounded.Code, contentDescription = null) },
-                            headlineContent = { Text(if (isTc) "原始碼" else "源代码") },
                             supportingContent = { Text("github.com/yzqb/ChineseAudioBible") },
                             trailingContent = {
                                 Icon(
@@ -401,55 +543,56 @@ fun SettingsScreen(
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                            },
-                            modifier = Modifier.clickable {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AudioPackConfig.REPO_URL))
-                                context.startActivity(intent)
                             }
-                        )
+                        ) {
+                            Text(if (isTc) "原始碼" else "源代码")
+                        }
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                         ListItem(
+                            onClick = { showLicenseDialog = true },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             leadingContent = { Icon(Icons.Rounded.Description, contentDescription = null) },
-                            headlineContent = { Text(if (isTc) "開源授權" else "开源协议") },
-                            supportingContent = { Text("MIT License") },
-                            modifier = Modifier.clickable { showLicenseDialog = true }
-                        )
+                            supportingContent = { Text("MIT License") }
+                        ) {
+                            Text(if (isTc) "開源授權" else "开源协议")
+                        }
                     }
                 }
             }
         }
     }
 
-    if (showCustomSeekDialog) {
-        var input by remember { mutableStateOf(settings.seekIncrementSeconds.toString()) }
-        val parsed = input.toIntOrNull()
-        val valid = parsed != null && parsed in 1..120
-
+    // Confirmation dialog before deleting a downloaded offline audio pack
+    pendingDeletePack?.let { spec ->
+        val label = spec.testament.label(isTc)
+        val sizeStr = "%.0f MB".format(spec.sizeMb)
         AlertDialog(
-            onDismissRequest = { showCustomSeekDialog = false },
-            title = { Text(if (isTc) "自訂快退 / 快進時長" else "自定义快退 / 快进时长") },
+            onDismissRequest = { pendingDeletePack = null },
+            title = { Text(if (isTc) "刪除離線音訊包" else "删除离线音频包") },
             text = {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { s -> input = s.filter { it.isDigit() }.take(3) },
-                    label = { Text(if (isTc) "秒數（1–120）" else "秒数（1–120）") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    if (isTc) {
+                        "確定要刪除${label}離線音訊包（約 $sizeStr）嗎？刪除後需要重新下載才能離線播放。"
+                    } else {
+                        "确定要删除${label}离线音频包（约 $sizeStr）吗？删除后需要重新下载才能离线播放。"
+                    }
                 )
             },
             confirmButton = {
                 TextButton(
-                    enabled = valid,
                     onClick = {
-                        showCustomSeekDialog = false
-                        if (parsed != null) viewModel.setSeekIncrementSeconds(parsed)
+                        viewModel.deletePack(spec.testament)
+                        pendingDeletePack = null
                     }
-                ) { Text(if (isTc) "確定" else "确定") }
+                ) {
+                    Text(
+                        text = if (isTc) "刪除" else "删除",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showCustomSeekDialog = false }) {
+                TextButton(onClick = { pendingDeletePack = null }) {
                     Text("取消")
                 }
             }

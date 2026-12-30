@@ -12,6 +12,7 @@ import io.github.yzqb.chineseaudiobible.data.model.Book
 import io.github.yzqb.chineseaudiobible.data.model.BookmarkItem
 import io.github.yzqb.chineseaudiobible.data.model.ChapterInfo
 import io.github.yzqb.chineseaudiobible.data.model.ColorPaletteStyle
+import io.github.yzqb.chineseaudiobible.data.model.PageMarginSize
 import io.github.yzqb.chineseaudiobible.data.model.SearchResult
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.data.model.Verse
@@ -28,6 +29,19 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+data class ReadingJumpOrigin(
+    val bookId: Int,
+    val bookNameSc: String,
+    val bookNameTc: String,
+    val chapter: Int,
+    val verse: Int
+) {
+    fun label(isTraditional: Boolean): String {
+        val name = if (isTraditional) bookNameTc else bookNameSc
+        return "$name $chapter:$verse"
+    }
+}
+
 data class ReaderUiState(
     val isLoading: Boolean = true,
     val books: List<Book> = emptyList(),
@@ -37,7 +51,8 @@ data class ReaderUiState(
     val verses: List<Verse> = emptyList(),
     val scrollToVerseRequest: Int? = null,
     val highlightedVerse: Int? = null,
-    val hasCurrentChapterAudio: Boolean = false
+    val hasCurrentChapterAudio: Boolean = false,
+    val jumpBackStack: List<ReadingJumpOrigin> = emptyList()
 )
 
 data class SearchUiState(
@@ -166,6 +181,45 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun consumeScrollToVerseRequest() {
         _readerState.update { it.copy(scrollToVerseRequest = null) }
+    }
+
+    fun jumpToCrossRef(fromVerse: Verse, targetBookId: Int, targetChapter: Int, targetVerse: Int) {
+        val currentBook = _readerState.value.currentBook
+        if (currentBook != null) {
+            val origin = ReadingJumpOrigin(
+                bookId = fromVerse.bookId,
+                bookNameSc = currentBook.nameSc,
+                bookNameTc = currentBook.nameTc,
+                chapter = fromVerse.chapter,
+                verse = fromVerse.verse
+            )
+            _readerState.update { state ->
+                val updated = (state.jumpBackStack + origin).takeLast(12)
+                state.copy(jumpBackStack = updated)
+            }
+        }
+        loadChapter(
+            bookId = targetBookId,
+            chapter = targetChapter,
+            scrollToVerse = targetVerse,
+            highlightVerse = targetVerse
+        )
+    }
+
+    fun returnToPreviousJumpOrigin() {
+        val stack = _readerState.value.jumpBackStack
+        val origin = stack.lastOrNull() ?: return
+        _readerState.update { it.copy(jumpBackStack = stack.dropLast(1)) }
+        loadChapter(
+            bookId = origin.bookId,
+            chapter = origin.chapter,
+            scrollToVerse = origin.verse,
+            highlightVerse = origin.verse
+        )
+    }
+
+    fun clearJumpBackStack() {
+        _readerState.update { it.copy(jumpBackStack = emptyList()) }
     }
 
     fun goToPreviousChapter() {
@@ -334,6 +388,18 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLineHeightMultiplier(mult: Float) {
         viewModelScope.launch { prefs.setLineHeightMultiplier(mult) }
+    }
+
+    fun setPageMargin(margin: PageMarginSize) {
+        viewModelScope.launch { prefs.setPageMargin(margin) }
+    }
+
+    fun resetTypographyDefaults() {
+        viewModelScope.launch {
+            prefs.setFontSizeSp(18f)
+            prefs.setLineHeightMultiplier(1.7f)
+            prefs.setPageMargin(PageMarginSize.MEDIUM)
+        }
     }
 
     fun setShowProperNameUnderline(show: Boolean) {

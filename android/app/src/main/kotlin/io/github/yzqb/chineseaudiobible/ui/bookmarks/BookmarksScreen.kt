@@ -1,5 +1,7 @@
 package io.github.yzqb.chineseaudiobible.ui.bookmarks
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,7 +53,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,7 +66,11 @@ import io.github.yzqb.chineseaudiobible.data.model.BookmarkItem
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalFoundationApi::class
+)
 @Composable
 fun BookmarksScreen(
     viewModel: BibleViewModel,
@@ -71,6 +83,7 @@ fun BookmarksScreen(
 
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val haptic = LocalHapticFeedback.current
 
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -157,6 +170,9 @@ fun BookmarksScreen(
                 )
             }
         } else {
+            val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
+            val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -179,13 +195,60 @@ fun BookmarksScreen(
                             onLongClick = {
                                 selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                             },
-                            modifier = Modifier.animateItem()
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = effectsSpec,
+                                placementSpec = spatialSpec,
+                                fadeOutSpec = effectsSpec
+                            )
                         )
                     } else {
-                        // Material 3 standard left-swipe-to-dismiss with Undo Snackbar
+                        // Material 3 1.5.0 non-deprecated SwipeToDismissBox with post-animation onDismiss
                         val dismissState = rememberSwipeToDismissBoxState(
-                            confirmValueChange = { value ->
-                                if (value == SwipeToDismissBoxValue.EndToStart) {
+                            positionalThreshold = { totalDistance -> totalDistance * 0.35f }
+                        )
+                        val isArmed = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
+
+                        LaunchedEffect(isArmed) {
+                            if (isArmed) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                        }
+
+                        val bgColor by animateColorAsState(
+                            targetValue = if (isArmed) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            },
+                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                            label = "dismiss_bg"
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (isArmed) 1.18f else 0.82f,
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                            label = "dismiss_icon_scale"
+                        )
+                        val iconAlpha by animateFloatAsState(
+                            targetValue = if (isArmed) 1f else 0.45f,
+                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                            label = "dismiss_icon_alpha"
+                        )
+                        val iconTint by animateColorAsState(
+                            targetValue = if (isArmed) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                            label = "dismiss_icon_tint"
+                        )
+
+                        SwipeToDismissBox(
+                            state = dismissState,
+                            enableDismissFromStartToEnd = false,
+                            enableDismissFromEndToStart = true,
+                            onDismiss = { direction ->
+                                if (direction == SwipeToDismissBoxValue.EndToStart) {
                                     viewModel.removeBookmark(item.id)
                                     scope.launch {
                                         snackbarHostState.currentSnackbarData?.dismiss()
@@ -198,31 +261,29 @@ fun BookmarksScreen(
                                             viewModel.restoreBookmark(item)
                                         }
                                     }
-                                    true
-                                } else {
-                                    false
                                 }
-                            }
-                        )
-
-                        SwipeToDismissBox(
-                            state = dismissState,
-                            enableDismissFromStartToEnd = false,
-                            enableDismissFromEndToStart = true,
-                            modifier = Modifier.animateItem(),
+                            },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = effectsSpec,
+                                placementSpec = spatialSpec,
+                                fadeOutSpec = effectsSpec
+                            ),
                             backgroundContent = {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clip(RoundedCornerShape(18.dp))
-                                        .background(MaterialTheme.colorScheme.errorContainer)
-                                        .padding(horizontal = 20.dp),
+                                        .background(bgColor)
+                                        .padding(horizontal = 22.dp),
                                     contentAlignment = Alignment.CenterEnd
                                 ) {
                                     Icon(
                                         Icons.Rounded.DeleteOutline,
                                         contentDescription = if (isTc) "刪除" else "删除",
-                                        tint = MaterialTheme.colorScheme.onErrorContainer
+                                        tint = iconTint,
+                                        modifier = Modifier
+                                            .scale(iconScale)
+                                            .alpha(iconAlpha)
                                     )
                                 }
                             },
@@ -246,7 +307,6 @@ fun BookmarksScreen(
         }
     }
 
-    // Batch delete confirmation dialog
     if (pendingBatchDelete) {
         AlertDialog(
             onDismissRequest = { pendingBatchDelete = false },

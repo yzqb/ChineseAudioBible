@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,10 +18,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -41,8 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
+import io.github.yzqb.chineseaudiobible.ui.components.ExpressiveConnectedButtonGroup
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SearchScreen(
     viewModel: BibleViewModel,
@@ -92,32 +92,24 @@ fun SearchScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = searchState.testamentFilter == null,
-                    onClick = { viewModel.updateSearchFilter(null) },
-                    label = { Text("全部") }
-                )
-                FilterChip(
-                    selected = searchState.testamentFilter == Testament.OT,
-                    onClick = { viewModel.updateSearchFilter(Testament.OT) },
-                    label = { Text(Testament.OT.label(isTc)) }
-                )
-                FilterChip(
-                    selected = searchState.testamentFilter == Testament.NT,
-                    onClick = { viewModel.updateSearchFilter(Testament.NT) },
-                    label = { Text(Testament.NT.label(isTc)) }
-                )
-            }
+            ExpressiveConnectedButtonGroup(
+                options = listOf(
+                    null to "全部",
+                    Testament.OT to Testament.OT.label(isTc),
+                    Testament.NT to Testament.NT.label(isTc)
+                ),
+                selected = searchState.testamentFilter,
+                onSelect = { viewModel.updateSearchFilter(it) }
+            )
 
             if (searchState.isSearching) {
-                LinearProgressIndicator(
+                LinearWavyProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp)
+                        .padding(vertical = 10.dp)
                 )
             } else {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
             }
 
             if (searchState.query.isNotBlank() && !searchState.isSearching && searchState.results.isEmpty()) {

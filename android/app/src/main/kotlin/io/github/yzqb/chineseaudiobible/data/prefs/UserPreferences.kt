@@ -14,8 +14,12 @@ import io.github.yzqb.chineseaudiobible.data.model.AppSettings
 import io.github.yzqb.chineseaudiobible.data.model.AppThemeMode
 import io.github.yzqb.chineseaudiobible.data.model.AudioDownloadSource
 import io.github.yzqb.chineseaudiobible.data.model.ColorPaletteStyle
+import io.github.yzqb.chineseaudiobible.data.model.PageMarginSize
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlin.math.abs
+import kotlin.math.round
+import kotlin.math.roundToInt
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "audio_bible_prefs")
 
@@ -29,6 +33,7 @@ class UserPreferences(private val context: Context) {
         val AUDIO_SOURCE = stringPreferencesKey("audio_source")
         val FONT_SIZE_SP = floatPreferencesKey("font_size_sp")
         val LINE_HEIGHT_MULT = floatPreferencesKey("line_height_mult")
+        val PAGE_MARGIN = stringPreferencesKey("page_margin")
         val SHOW_PROPER_NAME_UNDERLINE = booleanPreferencesKey("show_proper_name_underline")
         val SHOW_CROSS_REFS = booleanPreferencesKey("show_cross_refs")
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
@@ -54,12 +59,15 @@ class UserPreferences(private val context: Context) {
             audioSource = p[Keys.AUDIO_SOURCE]?.let { name ->
                 AudioDownloadSource.entries.firstOrNull { it.name == name }
             } ?: AudioDownloadSource.GITHUB,
-            fontSizeSp = (p[Keys.FONT_SIZE_SP] ?: 19f).coerceIn(14f, 28f),
-            lineHeightMultiplier = (p[Keys.LINE_HEIGHT_MULT] ?: 1.65f).coerceIn(1.4f, 2.0f),
+            fontSizeSp = (p[Keys.FONT_SIZE_SP] ?: 18f).roundToInt().toFloat().coerceIn(14f, 30f),
+            lineHeightMultiplier = snapLineHeight(p[Keys.LINE_HEIGHT_MULT] ?: 1.7f),
+            pageMargin = p[Keys.PAGE_MARGIN]?.let { name ->
+                PageMarginSize.entries.firstOrNull { it.name == name }
+            } ?: PageMarginSize.MEDIUM,
             showProperNameUnderline = p[Keys.SHOW_PROPER_NAME_UNDERLINE] ?: true,
             showCrossRefs = p[Keys.SHOW_CROSS_REFS] ?: true,
             playbackSpeed = (p[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.5f),
-            seekIncrementSeconds = (p[Keys.SEEK_INCREMENT_SEC] ?: 10).coerceIn(1, 120),
+            seekIncrementSeconds = normalizeSeekIncrement(p[Keys.SEEK_INCREMENT_SEC] ?: 5),
             autoContinueNextChapter = p[Keys.AUTO_CONTINUE] ?: true,
             autoScrollToActiveVerse = p[Keys.AUTO_SCROLL] ?: true,
             lastBookId = p[Keys.LAST_BOOK_ID] ?: 1,
@@ -90,11 +98,15 @@ class UserPreferences(private val context: Context) {
     }
 
     suspend fun setFontSizeSp(sp: Float) {
-        context.dataStore.edit { it[Keys.FONT_SIZE_SP] = sp.coerceIn(14f, 28f) }
+        context.dataStore.edit { it[Keys.FONT_SIZE_SP] = sp.roundToInt().toFloat().coerceIn(14f, 30f) }
     }
 
     suspend fun setLineHeightMultiplier(mult: Float) {
-        context.dataStore.edit { it[Keys.LINE_HEIGHT_MULT] = mult.coerceIn(1.4f, 2.0f) }
+        context.dataStore.edit { it[Keys.LINE_HEIGHT_MULT] = snapLineHeight(mult) }
+    }
+
+    suspend fun setPageMargin(margin: PageMarginSize) {
+        context.dataStore.edit { it[Keys.PAGE_MARGIN] = margin.name }
     }
 
     suspend fun setShowProperNameUnderline(show: Boolean) {
@@ -110,7 +122,16 @@ class UserPreferences(private val context: Context) {
     }
 
     suspend fun setSeekIncrementSeconds(seconds: Int) {
-        context.dataStore.edit { it[Keys.SEEK_INCREMENT_SEC] = seconds.coerceIn(1, 120) }
+        context.dataStore.edit { it[Keys.SEEK_INCREMENT_SEC] = normalizeSeekIncrement(seconds) }
+    }
+
+    private fun snapLineHeight(mult: Float): Float {
+        return (round(mult * 10f) / 10f).coerceIn(1.4f, 2.2f)
+    }
+
+    private fun normalizeSeekIncrement(seconds: Int): Int {
+        val allowed = listOf(5, 10, 15)
+        return allowed.minByOrNull { abs(it - seconds) } ?: 5
     }
 
     suspend fun setAutoContinueNextChapter(enabled: Boolean) {

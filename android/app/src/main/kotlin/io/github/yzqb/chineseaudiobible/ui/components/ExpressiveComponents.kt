@@ -1,0 +1,311 @@
+package io.github.yzqb.chineseaudiobible.ui.components
+
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalToggleButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.sin
+
+/**
+ * Material 3 Expressive connected toggle button group with shape-morphing checked/pressed corners.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun <T> ExpressiveConnectedButtonGroup(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+    ) {
+        options.forEachIndexed { index, (value, label) ->
+            val shapes = when {
+                options.size == 1 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                index == options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+            FilledTonalToggleButton(
+                checked = selected == value,
+                onCheckedChange = { if (it) onSelect(value) },
+                shapes = shapes,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { role = Role.RadioButton }
+            ) {
+                Text(
+                    text = label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Material 3 Expressive wavy media scrubber:
+ * - Animated sine wave on active track while playing; flattens smoothly when paused or scrubbing.
+ * - Anti-mis-tap: plain tap does NOT jump; requires horizontal drag past touchSlop to start scrubbing.
+ * - Drag-up-to-cancel: moving finger upward > 56dp cancels the seek (with haptic feedback & thumb snap-back).
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun WavyMediaScrubber(
+    positionMs: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    enabled: Boolean,
+    onScrubPreviewChanged: (isScrubbing: Boolean, previewMs: Long, isCancelled: Boolean) -> Unit,
+    onSeekCommit: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+
+    val currentPosState by rememberUpdatedState(positionMs)
+    val currentDurState by rememberUpdatedState(durationMs)
+    val onPreviewState by rememberUpdatedState(onScrubPreviewChanged)
+    val onCommitState by rememberUpdatedState(onSeekCommit)
+
+    var isScrubbing by remember { mutableStateOf(false) }
+    var isCancelled by remember { mutableStateOf(false) }
+    var scrubMs by remember { mutableLongStateOf(0L) }
+
+    val isWaveActive = isPlaying && !isScrubbing && enabled && durationMs > 0L
+    val amplitudeDp by animateFloatAsState(
+        targetValue = if (isWaveActive) 3f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "wave_amplitude"
+    )
+
+    var wavePhase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isWaveActive) {
+        if (!isWaveActive) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos != 0L) {
+                    val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    wavePhase = (wavePhase + dt * (2.6f * PI.toFloat())) % (2f * PI.toFloat())
+                }
+                lastNanos = frameNanos
+            }
+        }
+    }
+
+    val thumbWidth by animateDpAsState(
+        targetValue = if (isScrubbing && !isCancelled) 6.dp else 4.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "thumb_w"
+    )
+    val thumbHeight by animateDpAsState(
+        targetValue = if (isScrubbing && !isCancelled) 24.dp else 20.dp,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "thumb_h"
+    )
+
+    val activeColor = MaterialTheme.colorScheme.primary
+    val inactiveColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val disabledColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
+
+    val cancelUpThresholdPx = with(density) { 56.dp.toPx() }
+    val resumeUpThresholdPx = with(density) { 40.dp.toPx() }
+    val horizontalPadPx = with(density) { 8.dp.toPx() }
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val dur = currentDurState
+                    if (dur <= 0L) return@awaitEachGesture
+
+                    // Require horizontal drag past touchSlop (plain tap is ignored to prevent mis-taps)
+                    val dragStart = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ ->
+                        change.consume()
+                    } ?: return@awaitEachGesture
+
+                    val trackStart = horizontalPadPx
+                    val trackWidth = (size.width - horizontalPadPx * 2f).coerceAtLeast(1f)
+                    fun xToMs(x: Float): Long {
+                        val frac = ((x - trackStart) / trackWidth).coerceIn(0f, 1f)
+                        return (frac * dur).toLong()
+                    }
+
+                    var localCancelled = false
+                    var localScrubMs = xToMs(dragStart.position.x)
+                    isScrubbing = true
+                    isCancelled = false
+                    scrubMs = localScrubMs
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onPreviewState(true, localScrubMs, false)
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed) {
+                            if (!localCancelled) {
+                                onCommitState(localScrubMs)
+                            }
+                            isScrubbing = false
+                            isCancelled = false
+                            onPreviewState(false, currentPosState, false)
+                            break
+                        }
+                        change.consume()
+
+                        val upwardDist = down.position.y - change.position.y
+                        if (!localCancelled && upwardDist > cancelUpThresholdPx) {
+                            localCancelled = true
+                            isCancelled = true
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onPreviewState(true, currentPosState, true)
+                        } else if (localCancelled && upwardDist < resumeUpThresholdPx) {
+                            localCancelled = false
+                            isCancelled = false
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+
+                        if (!localCancelled) {
+                            localScrubMs = xToMs(change.position.x)
+                            scrubMs = localScrubMs
+                            onPreviewState(true, localScrubMs, false)
+                        }
+                    }
+                }
+            }
+    ) {
+        val centerY = size.height / 2f
+        val startX = horizontalPadPx
+        val endX = (size.width - horizontalPadPx).coerceAtLeast(startX + 1f)
+        val trackLen = endX - startX
+        val strokePx = 3.5.dp.toPx()
+        val gapPx = 6.dp.toPx()
+        val wavelengthPx = 22.dp.toPx()
+        val ampPx = amplitudeDp.dp.toPx()
+
+        val displayedMs = if (isScrubbing && !isCancelled) scrubMs else positionMs
+        val fraction = if (durationMs > 0L) {
+            (displayedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val thumbX = startX + trackLen * fraction
+
+        val trackActiveColor = when {
+            !enabled -> disabledColor
+            isCancelled -> activeColor.copy(alpha = 0.45f)
+            else -> activeColor
+        }
+        val trackInactiveColor = if (enabled) inactiveColor else disabledColor.copy(alpha = 0.5f)
+
+        // 1. Active track (left of thumb, with animated sine wave while playing)
+        val activeEndX = (thumbX - gapPx).coerceAtMost(endX)
+        if (activeEndX > startX) {
+            if (ampPx <= 0.15f) {
+                drawLine(
+                    color = trackActiveColor,
+                    start = Offset(startX, centerY),
+                    end = Offset(activeEndX, centerY),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round
+                )
+            } else {
+                val path = Path()
+                val stepPx = 2.dp.toPx().coerceAtLeast(1f)
+                val taperPx = 10.dp.toPx()
+                var x = startX
+                var first = true
+                while (x <= activeEndX) {
+                    val distFromStart = (x - startX).coerceAtLeast(0f)
+                    val distFromEnd = (activeEndX - x).coerceAtLeast(0f)
+                    val edgeFactor = minOf(1f, distFromStart / taperPx, distFromEnd / taperPx)
+                    val angle = ((x - startX) / wavelengthPx) * (2f * PI.toFloat()) - wavePhase
+                    val y = centerY + sin(angle) * ampPx * edgeFactor
+                    if (first) {
+                        path.moveTo(x, y)
+                        first = false
+                    } else {
+                        path.lineTo(x, y)
+                    }
+                    if (x == activeEndX) break
+                    x = (x + stepPx).coerceAtMost(activeEndX)
+                }
+                drawPath(
+                    path = path,
+                    color = trackActiveColor,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                )
+            }
+        }
+
+        // 2. Inactive track (right of thumb, straight line)
+        val inactiveStartX = (thumbX + gapPx).coerceAtLeast(startX)
+        if (endX > inactiveStartX) {
+            drawLine(
+                color = trackInactiveColor,
+                start = Offset(inactiveStartX, centerY),
+                end = Offset(endX, centerY),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round
+            )
+        }
+
+        // 3. Material 3 Expressive vertical rounded pill thumb
+        val tw = thumbWidth.toPx()
+        val th = thumbHeight.toPx()
+        drawRoundRect(
+            color = trackActiveColor,
+            topLeft = Offset(thumbX - tw / 2f, centerY - th / 2f),
+            size = Size(tw, th),
+            cornerRadius = CornerRadius(tw / 2f, tw / 2f)
+        )
+    }
+}

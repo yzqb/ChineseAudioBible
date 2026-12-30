@@ -26,8 +26,8 @@ android {
         applicationId = "io.github.yzqb.chineseaudiobible"
         minSdk = 26
         targetSdk = 37
-        // M*1_000_000 + m*10_000 + p*100 + build (e.g. 1.0.0 build 2 -> 1000002, 1.0.1 -> 1000100)
-        versionCode = 1000002
+        // M*1_000_000 + m*10_000 + p*100 + build (e.g. 1.0.0 build 3 -> 1000003, 1.0.1 -> 1000100)
+        versionCode = 1000003
         versionName = "1.0.0"
     }
 

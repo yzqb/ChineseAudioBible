@@ -3,13 +3,16 @@ package io.github.yzqb.chineseaudiobible.ui.reader
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,6 +21,8 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,12 +46,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Forward10
@@ -81,10 +89,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -98,15 +104,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -116,11 +129,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.yzqb.chineseaudiobible.data.model.AppSettings
 import io.github.yzqb.chineseaudiobible.data.model.Book
+import io.github.yzqb.chineseaudiobible.data.model.PageMarginSize
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.data.model.Verse
 import io.github.yzqb.chineseaudiobible.player.PlaybackUiState
 import io.github.yzqb.chineseaudiobible.player.SleepTimerMode
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
+import io.github.yzqb.chineseaudiobible.ui.components.ExpressiveConnectedButtonGroup
+import io.github.yzqb.chineseaudiobible.ui.components.WavyMediaScrubber
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -156,6 +172,59 @@ fun ReaderScreen(
 
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
     var autoScrollPausedByDrag by remember { mutableStateOf(false) }
+
+    // System Back returns to previous cross-reference origin before exiting the app
+    BackHandler(enabled = readerState.jumpBackStack.isNotEmpty()) {
+        viewModel.returnToPreviousJumpOrigin()
+    }
+
+    // Auto-hide bottom player dock when paused and scrolling down through scripture
+    val density = LocalDensity.current
+    var isPlayerDockVisible by remember { mutableStateOf(true) }
+    val isPlayingState by rememberUpdatedState(playback.isPlaying)
+    val hideThresholdPx = with(density) { 28.dp.toPx() }
+    val showThresholdPx = with(density) { 20.dp.toPx() }
+    val playerDockScrollConnection = remember(hideThresholdPx, showThresholdPx) {
+        var scrollAccum = 0f
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (isPlayingState) {
+                    scrollAccum = 0f
+                    if (!isPlayerDockVisible) isPlayerDockVisible = true
+                    return Offset.Zero
+                }
+                val dy = consumed.y
+                if (dy != 0f) {
+                    if ((dy < 0f && scrollAccum > 0f) || (dy > 0f && scrollAccum < 0f)) {
+                        scrollAccum = 0f
+                    }
+                    scrollAccum += dy
+                    if (scrollAccum < -hideThresholdPx && isPlayerDockVisible) {
+                        isPlayerDockVisible = false
+                        scrollAccum = 0f
+                    } else if (scrollAccum > showThresholdPx && !isPlayerDockVisible) {
+                        isPlayerDockVisible = true
+                        scrollAccum = 0f
+                    }
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    LaunchedEffect(playback.isPlaying, readerState.currentBook?.id, readerState.currentChapter) {
+        isPlayerDockVisible = true
+    }
+
+    LaunchedEffect(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset) {
+        if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 32) {
+            isPlayerDockVisible = true
+        }
+    }
 
     val bookmarkedKeys = remember(bookmarks) {
         bookmarks.map { Triple(it.bookId, it.chapter, it.verse) }.toSet()
@@ -312,21 +381,87 @@ fun ReaderScreen(
             )
         }
     ) { innerPadding ->
+        val animatedHorizontalMargin by animateDpAsState(
+            targetValue = settings.pageMargin.dp.dp,
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "reader_margin"
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 8.dp,
-                    bottom = 186.dp
-                )
-            ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                val latestOrigin = readerState.jumpBackStack.lastOrNull()
+                AnimatedVisibility(
+                    visible = latestOrigin != null,
+                    enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeIn(),
+                    exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut()
+                ) {
+                    latestOrigin?.let { origin ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.returnToPreviousJumpOrigin() }
+                                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (isTc) {
+                                        "返回 ${origin.label(true)}"
+                                    } else {
+                                        "返回 ${origin.label(false)}"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { viewModel.clearJumpBackStack() },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "关闭",
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .nestedScroll(playerDockScrollConnection),
+                    contentPadding = PaddingValues(
+                        start = animatedHorizontalMargin,
+                        end = animatedHorizontalMargin,
+                        top = 8.dp,
+                        bottom = 186.dp
+                    )
+                ) {
                 item(key = "chapter_header") {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         readerState.chapterInfo?.sectionHeader(isTc)?.let { hdr ->
@@ -434,16 +569,26 @@ fun ReaderScreen(
                     val isBookmarked = Triple(verse.bookId, verse.chapter, verse.verse) in bookmarkedKeys
                     VerseItemRow(
                         verse = verse,
+                        books = readerState.books,
                         settings = settings,
                         isActive = isActive,
                         isSearchHighlighted = isSearchHighlighted,
                         isBookmarked = isBookmarked,
                         onClick = {
                             autoScrollPausedByDrag = false
+                            isPlayerDockVisible = true
                             viewModel.playFromVerse(verse)
                         },
                         onLongClick = { selectedVerseForActions = verse },
-                        onOpenFootnotes = { selectedFootnotesVerse = verse }
+                        onOpenFootnotes = { selectedFootnotesVerse = verse },
+                        onJumpCrossRef = { target ->
+                            viewModel.jumpToCrossRef(
+                                fromVerse = verse,
+                                targetBookId = target.bookId,
+                                targetChapter = target.chapter,
+                                targetVerse = target.verse
+                            )
+                        }
                     )
                 }
 
@@ -475,6 +620,7 @@ fun ReaderScreen(
                         }
                     }
                 }
+            }
             }
 
             // Solid Material 3 ExtendedFloatingActionButton whenever the active verse scrolls off-screen
@@ -510,28 +656,38 @@ fun ReaderScreen(
                 )
             }
 
-            // 3-Row Podcast-Style Floating Audio Player Dock
-            FloatingAudioPlayerDock(
+            // 3-Row Podcast-Style Floating Audio Player Dock (auto-hides on scroll down while paused)
+            AnimatedVisibility(
+                visible = isPlayerDockVisible,
+                enter = slideInVertically(
+                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
+                ) { it + 80 } + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = slideOutVertically(
+                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
+                ) { it + 80 } + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                playback = playback,
-                seekIncrementSeconds = settings.seekIncrementSeconds,
-                isPlayingCurrentChapter = isPlayingCurrentChapter,
-                isTraditional = isTc,
-                onSeekTo = { viewModel.seekTo(it) },
-                onPrevChapter = { viewModel.goToPreviousChapter() },
-                onSeekBack = { viewModel.seekBackward() },
-                onTogglePlay = {
-                    autoScrollPausedByDrag = false
-                    viewModel.togglePlayPause()
-                },
-                onSeekForward = { viewModel.seekForward() },
-                onNextChapter = { viewModel.goToNextChapter() },
-                onOpenSpeed = { showSpeedSheet = true },
-                onOpenSleepTimer = { showSleepSheet = true }
-            )
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                FloatingAudioPlayerDock(
+                    playback = playback,
+                    seekIncrementSeconds = settings.seekIncrementSeconds,
+                    isPlayingCurrentChapter = isPlayingCurrentChapter,
+                    isTraditional = isTc,
+                    onSeekTo = { viewModel.seekTo(it) },
+                    onPrevChapter = { viewModel.goToPreviousChapter() },
+                    onSeekBack = { viewModel.seekBackward() },
+                    onTogglePlay = {
+                        autoScrollPausedByDrag = false
+                        viewModel.togglePlayPause()
+                    },
+                    onSeekForward = { viewModel.seekForward() },
+                    onNextChapter = { viewModel.goToNextChapter() },
+                    onOpenSpeed = { showSpeedSheet = true },
+                    onOpenSleepTimer = { showSleepSheet = true }
+                )
+            }
         }
     }
 
@@ -541,7 +697,6 @@ fun ReaderScreen(
             currentBookId = readerState.currentBook?.id ?: 1,
             currentChapter = readerState.currentChapter,
             isTraditional = isTc,
-            hasBookAudio = { viewModel.hasBookAudio(it) },
             onSelect = { bid, ch ->
                 showBookPicker = false
                 viewModel.loadChapter(bid, ch, scrollToVerse = 1)
@@ -691,17 +846,19 @@ fun ReaderScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun VerseItemRow(
     verse: Verse,
+    books: List<Book>,
     settings: AppSettings,
     isActive: Boolean,
     isSearchHighlighted: Boolean,
     isBookmarked: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onOpenFootnotes: () -> Unit
+    onOpenFootnotes: () -> Unit,
+    onJumpCrossRef: (CrossRefTarget) -> Unit
 ) {
     val isTc = settings.isTraditional
     val containerColor by animateColorAsState(
@@ -744,12 +901,49 @@ private fun VerseItemRow(
     ) {
         if (settings.showCrossRefs) {
             verse.crossRef(isTc)?.let { xref ->
-                Text(
-                    text = xref,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                    modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
-                )
+                val targets = remember(xref, verse.bookId, books) {
+                    CrossRefParser.parse(xref, verse.bookId, books)
+                }
+                if (targets.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(start = 8.dp, bottom = 5.dp)
+                    ) {
+                        targets.forEach { target ->
+                            Surface(
+                                onClick = { onJumpCrossRef(target) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = target.displayLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(Modifier.width(3.dp))
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = xref,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
+                    )
+                }
             }
         }
         verse.speaker(isTc)?.let { sp ->
@@ -762,6 +956,7 @@ private fun VerseItemRow(
             )
         }
 
+        val innerHorizPad = if (settings.pageMargin == PageMarginSize.NARROW) 6.dp else 10.dp
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -772,8 +967,8 @@ private fun VerseItemRow(
                     onLongClick = onLongClick
                 )
                 .padding(
-                    start = if (verse.isPoetry) 18.dp else 10.dp,
-                    end = 10.dp,
+                    start = if (verse.isPoetry) (innerHorizPad + 8.dp) else innerHorizPad,
+                    end = innerHorizPad,
                     top = 7.dp,
                     bottom = 7.dp
                 )
@@ -832,6 +1027,7 @@ private fun VerseItemRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun FloatingAudioPlayerDock(
     modifier: Modifier = Modifier,
@@ -853,18 +1049,14 @@ private fun FloatingAudioPlayerDock(
     val canScrub = isPlayingCurrentChapter && activeDurMs > 0L
 
     var isScrubbing by remember { mutableStateOf(false) }
-    var scrubValue by remember { mutableFloatStateOf(0f) }
+    var isScrubCancelled by remember { mutableStateOf(false) }
+    var scrubPreviewMs by remember { mutableLongStateOf(0L) }
 
-    val displayedPosMs = if (isScrubbing) scrubValue.toLong() else activePosMs
-    val sliderMax = activeDurMs.coerceAtLeast(1L).toFloat()
-    val sliderVal = displayedPosMs.toFloat().coerceIn(0f, sliderMax)
+    val displayedPosMs = if (isScrubbing && !isScrubCancelled) scrubPreviewMs else activePosMs
 
     val playCorner by animateDpAsState(
         targetValue = if (playback.isPlaying && isPlayingCurrentChapter) 14.dp else 26.dp,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "play_morph"
     )
 
@@ -880,17 +1072,40 @@ private fun FloatingAudioPlayerDock(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            // Row 1: Zero-padded timeline on left; independent Speed & Sleep Timer pills on right
+            // Row 1: Zero-padded timeline + cancel hint on left; independent Speed & Sleep Timer pills on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "${formatDurationMs(displayedPosMs)} / ${formatDurationMs(activeDurMs)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${formatDurationMs(displayedPosMs)} / ${formatDurationMs(activeDurMs)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isScrubbing && !isScrubCancelled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        fontWeight = if (isScrubbing && !isScrubCancelled) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                    if (isScrubbing && isScrubCancelled) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.errorContainer
+                        ) {
+                            Text(
+                                text = if (isTraditional) "放開取消" else "松手取消",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -952,22 +1167,18 @@ private fun FloatingAudioPlayerDock(
                 }
             }
 
-            // Row 2: Full-width directly draggable Slider (no popup!)
-            Slider(
-                value = sliderVal,
-                onValueChange = {
-                    isScrubbing = true
-                    scrubValue = it
-                },
-                onValueChangeFinished = {
-                    onSeekTo(scrubValue.toLong())
-                    isScrubbing = false
-                },
-                valueRange = 0f..sliderMax,
+            // Row 2: Material 3 Expressive Wavy Scrubber (drag-to-scrub, no tap-to-seek, drag-up-to-cancel)
+            WavyMediaScrubber(
+                positionMs = activePosMs,
+                durationMs = activeDurMs,
+                isPlaying = playback.isPlaying && isPlayingCurrentChapter,
                 enabled = canScrub,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(30.dp)
+                onScrubPreviewChanged = { scrubbing, previewMs, cancelled ->
+                    isScrubbing = scrubbing
+                    scrubPreviewMs = previewMs
+                    isScrubCancelled = cancelled
+                },
+                onSeekCommit = { targetMs -> onSeekTo(targetMs) }
             )
 
             // Row 3: 5 Podcast Transport Controls
@@ -1123,11 +1334,24 @@ private fun SpeedControlSheet(
             }
 
             Spacer(Modifier.height(8.dp))
+            val speedSliderState = remember {
+                SliderState(
+                    value = currentSpeed.coerceIn(0.5f, 2.0f),
+                    steps = 29,
+                    trackRange = 0.5f..2.0f
+                )
+            }
+            LaunchedEffect(currentSpeed) {
+                if (!speedSliderState.isDragging) {
+                    speedSliderState.value = currentSpeed.coerceIn(0.5f, 2.0f)
+                }
+            }
             Slider(
-                value = currentSpeed.coerceIn(0.5f, 2.0f),
-                onValueChange = { onSetSpeed(it) },
-                valueRange = 0.5f..2.0f,
-                steps = 29 // 0.05x steps across 0.5..2.0
+                state = speedSliderState,
+                onValueChange = {
+                    speedSliderState.value = it
+                    onSetSpeed(it)
+                }
             )
 
             Spacer(Modifier.height(12.dp))
@@ -1300,7 +1524,6 @@ private fun BookChapterPickerSheet(
     currentBookId: Int,
     currentChapter: Int,
     isTraditional: Boolean,
-    hasBookAudio: (Int) -> Boolean,
     onSelect: (Int, Int) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1324,17 +1547,11 @@ private fun BookChapterPickerSheet(
                 .padding(bottom = 24.dp)
         ) {
             if (pickedBook == null) {
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    Testament.entries.forEachIndexed { idx, t ->
-                        SegmentedButton(
-                            selected = selectedTestament == t,
-                            onClick = { selectedTestament = t },
-                            shape = SegmentedButtonDefaults.itemShape(idx, Testament.entries.size)
-                        ) {
-                            Text(t.label(isTraditional))
-                        }
-                    }
-                }
+                ExpressiveConnectedButtonGroup(
+                    options = Testament.entries.map { it to it.label(isTraditional) },
+                    selected = selectedTestament,
+                    onSelect = { selectedTestament = it }
+                )
                 Spacer(Modifier.height(12.dp))
 
                 val filtered = remember(books, selectedTestament) {
@@ -1348,7 +1565,6 @@ private fun BookChapterPickerSheet(
                 ) {
                     items(filtered, key = { it.id }) { book ->
                         val isCurrent = book.id == currentBookId
-                        val audioReady = remember(book.id) { hasBookAudio(book.id) }
                         Surface(
                             onClick = {
                                 if (book.chapterCount == 1) {
@@ -1367,30 +1583,16 @@ private fun BookChapterPickerSheet(
                             Column(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = book.abbr(isTraditional),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isCurrent) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
-                                        }
-                                    )
-                                    if (audioReady) {
-                                        Icon(
-                                            Icons.Rounded.GraphicEq,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.tertiary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
+                                Text(
+                                    text = book.abbr(isTraditional),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isCurrent) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
                                     }
-                                }
+                                )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = book.name(isTraditional),

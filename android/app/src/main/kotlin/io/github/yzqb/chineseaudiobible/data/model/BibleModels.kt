@@ -26,6 +26,18 @@ enum class AudioDownloadSource {
     GH_PROXY
 }
 
+enum class PageMarginSize(val dp: Int) {
+    NARROW(6),
+    MEDIUM(16),
+    WIDE(30);
+
+    fun label(isTraditional: Boolean): String = when (this) {
+        NARROW -> "窄"
+        MEDIUM -> if (isTraditional) "適中" else "适中"
+        WIDE -> if (isTraditional) "寬" else "宽"
+    }
+}
+
 data class Book(
     val id: Int,
     val code: String,
@@ -120,12 +132,13 @@ data class AppSettings(
     val useDynamicColor: Boolean = true,
     val paletteStyle: ColorPaletteStyle = ColorPaletteStyle.STANDARD,
     val audioSource: AudioDownloadSource = AudioDownloadSource.GITHUB,
-    val fontSizeSp: Float = 19f,
-    val lineHeightMultiplier: Float = 1.65f,
+    val fontSizeSp: Float = 18f,
+    val lineHeightMultiplier: Float = 1.7f,
+    val pageMargin: PageMarginSize = PageMarginSize.MEDIUM,
     val showProperNameUnderline: Boolean = true,
     val showCrossRefs: Boolean = true,
     val playbackSpeed: Float = 1.0f,
-    val seekIncrementSeconds: Int = 10,
+    val seekIncrementSeconds: Int = 5,
     val autoContinueNextChapter: Boolean = true,
     val autoScrollToActiveVerse: Boolean = true,
     val lastBookId: Int = 1,
