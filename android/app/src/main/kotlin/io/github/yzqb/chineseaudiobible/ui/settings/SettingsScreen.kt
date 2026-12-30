@@ -130,7 +130,7 @@ fun SettingsScreen(
         }
     }
 
-    // Non-deprecated SliderState for discrete font size (14..30 step 2) & line height (1.0..2.0 step 0.1)
+    // Non-deprecated SliderState for discrete font size (14..30 step 2) & line height (1.0..2.0 step 0.2)
     val fontSliderState = remember {
         SliderState(
             value = settings.fontSizeSp.roundToInt().toFloat().coerceIn(14f, 30f),
@@ -147,7 +147,7 @@ fun SettingsScreen(
     val lineSliderState = remember {
         SliderState(
             value = settings.lineHeightMultiplier.coerceIn(1.0f, 2.0f),
-            steps = 9,
+            steps = 4,
             trackRange = 1.0f..2.0f
         )
     }
@@ -222,9 +222,9 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 2: App Theme
+            // Section 2: Appearance Theme
             item {
-                SectionHeader(if (isTc) "應用主題" else "应用主题")
+                SectionHeader(if (isTc) "外觀主題" else "外观主题")
                 Spacer(Modifier.height(8.dp))
                 Surface(
                     shape = RoundedCornerShape(22.dp),
@@ -265,7 +265,7 @@ fun SettingsScreen(
                             Spacer(Modifier.height(8.dp))
                             ExpressiveConnectedButtonGroup(
                                 options = listOf(
-                                    ColorPaletteStyle.STANDARD to (if (isTc) "標準" else "标准"),
+                                    ColorPaletteStyle.STANDARD to (if (isTc) "預設" else "默认"),
                                     ColorPaletteStyle.EYE_CARE to (if (isTc) "護眼" else "护眼")
                                 ),
                                 selected = settings.paletteStyle,
@@ -276,9 +276,9 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 3: Reading & Playback
+            // Section 3: Reading & Typography
             item {
-                SectionHeader(if (isTc) "閱讀與外觀" else "阅读与外观")
+                SectionHeader(if (isTc) "閱讀排版" else "阅读排版")
                 Spacer(Modifier.height(8.dp))
                 Surface(
                     shape = RoundedCornerShape(22.dp),
@@ -305,7 +305,7 @@ fun SettingsScreen(
                         // Unified Live Typography Preview Card
                         val isTypographyModified =
                             settings.fontSizeSp.roundToInt() != 18 ||
-                                abs(settings.lineHeightMultiplier - 1.5f) > 0.01f ||
+                                abs(settings.lineHeightMultiplier - 1.4f) > 0.01f ||
                                 settings.pageMargin != PageMarginSize.MEDIUM
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -362,7 +362,7 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
                                         .width((previewStartPad - 6.dp).coerceAtLeast(12.dp))
-                                        .padding(top = 2.dp),
+                                        .padding(top = 3.dp),
                                     textAlign = androidx.compose.ui.text.style.TextAlign.End
                                 )
                                 JustifiedScriptureText(
@@ -391,7 +391,7 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = if (isTc) "$currentFontInt 號" else "$currentFontInt 号",
+                                text = "$currentFontInt",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
@@ -413,7 +413,11 @@ fun SettingsScreen(
                                 enabled = currentFontInt > 14,
                                 modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Rounded.Remove, contentDescription = "减小字号", modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Rounded.Remove,
+                                    contentDescription = if (isTc) "減小字號" else "减小字号",
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                             Slider(
                                 state = fontSliderState,
@@ -439,13 +443,18 @@ fun SettingsScreen(
                                 enabled = currentFontInt < 30,
                                 modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = "增大字号", modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Rounded.Add,
+                                    contentDescription = if (isTc) "增大字號" else "增大字号",
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
 
-                        // Line Height (1.0x..2.0x, step 0.1x, 11 stops)
+                        // Line Height (1.0x..2.0x, step 0.2x, 6 stops)
                         Spacer(Modifier.height(12.dp))
-                        val currentLineTenth = round(settings.lineHeightMultiplier * 10f).roundToInt().coerceIn(10, 20)
+                        val currentLineStepIdx = round((settings.lineHeightMultiplier - 1.0f) / 0.2f).toInt().coerceIn(0, 5)
+                        val currentLineMult = (10 + currentLineStepIdx * 2) / 10f
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -456,7 +465,7 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "%.1fx".format(currentLineTenth / 10f),
+                                text = "%.1fx".format(currentLineMult),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
@@ -469,41 +478,50 @@ fun SettingsScreen(
                         ) {
                             FilledTonalIconButton(
                                 onClick = {
-                                    val next = (currentLineTenth - 1).coerceAtLeast(10)
-                                    if (next != currentLineTenth) {
+                                    val nextIdx = (currentLineStepIdx - 1).coerceAtLeast(0)
+                                    if (nextIdx != currentLineStepIdx) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.setLineHeightMultiplier(next / 10f)
+                                        viewModel.setLineHeightMultiplier((10 + nextIdx * 2) / 10f)
                                     }
                                 },
-                                enabled = currentLineTenth > 10,
+                                enabled = currentLineStepIdx > 0,
                                 modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Rounded.Remove, contentDescription = "减小行距", modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Rounded.Remove,
+                                    contentDescription = if (isTc) "減小行距" else "减小行距",
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                             Slider(
                                 state = lineSliderState,
                                 onValueChange = { raw ->
-                                    val snappedTenth = round(raw * 10f).roundToInt().coerceIn(10, 20)
-                                    lineSliderState.value = snappedTenth / 10f
-                                    if (snappedTenth != currentLineTenth) {
+                                    val snappedIdx = round((raw - 1.0f) / 0.2f).toInt().coerceIn(0, 5)
+                                    val snappedMult = (10 + snappedIdx * 2) / 10f
+                                    lineSliderState.value = snappedMult
+                                    if (snappedIdx != currentLineStepIdx) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.setLineHeightMultiplier(snappedTenth / 10f)
+                                        viewModel.setLineHeightMultiplier(snappedMult)
                                     }
                                 },
                                 modifier = Modifier.weight(1f)
                             )
                             FilledTonalIconButton(
                                 onClick = {
-                                    val next = (currentLineTenth + 1).coerceAtMost(20)
-                                    if (next != currentLineTenth) {
+                                    val nextIdx = (currentLineStepIdx + 1).coerceAtMost(5)
+                                    if (nextIdx != currentLineStepIdx) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.setLineHeightMultiplier(next / 10f)
+                                        viewModel.setLineHeightMultiplier((10 + nextIdx * 2) / 10f)
                                     }
                                 },
-                                enabled = currentLineTenth < 20,
+                                enabled = currentLineStepIdx < 5,
                                 modifier = Modifier.size(36.dp)
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = "增大行距", modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Rounded.Add,
+                                    contentDescription = if (isTc) "增大行距" else "增大行距",
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
 
@@ -520,8 +538,31 @@ fun SettingsScreen(
                             onSelect = { viewModel.setPageMargin(it) }
                         )
 
-                        // Seek Increment (5s / 10s / 15s only, default 5s)
-                        Spacer(Modifier.height(14.dp))
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        SettingSwitchRow(
+                            title = if (isTc) "顯示人名地名專名線" else "显示人名地名专名线",
+                            checked = settings.showProperNameUnderline,
+                            onCheckedChange = { viewModel.setShowProperNameUnderline(it) }
+                        )
+                        SettingSwitchRow(
+                            title = if (isTc) "顯示平行經文引用" else "显示平行经文引用",
+                            checked = settings.showCrossRefs,
+                            onCheckedChange = { viewModel.setShowCrossRefs(it) }
+                        )
+                    }
+                }
+            }
+
+            // Section 4: Playback Settings
+            item {
+                SectionHeader(if (isTc) "播放設定" else "播放设置")
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             text = if (isTc) "快退 / 快進時長" else "快退 / 快进时长",
                             style = MaterialTheme.typography.titleMedium
@@ -535,22 +576,12 @@ fun SettingsScreen(
 
                         HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
                         SettingSwitchRow(
-                            title = if (isTc) "顯示人名地名專名線" else "显示人名地名专名线",
-                            checked = settings.showProperNameUnderline,
-                            onCheckedChange = { viewModel.setShowProperNameUnderline(it) }
-                        )
-                        SettingSwitchRow(
-                            title = if (isTc) "顯示平行經文引用" else "显示平行经文引用",
-                            checked = settings.showCrossRefs,
-                            onCheckedChange = { viewModel.setShowCrossRefs(it) }
-                        )
-                        SettingSwitchRow(
-                            title = if (isTc) "朗讀時自動捲動跟隨" else "朗读时自动滚动跟随",
+                            title = if (isTc) "播放時自動跟隨" else "播放时自动跟随",
                             checked = settings.autoScrollToActiveVerse,
                             onCheckedChange = { viewModel.setAutoScrollToActiveVerse(it) }
                         )
                         SettingSwitchRow(
-                            title = if (isTc) "播完自動連播下一章" else "播完自动连播下一章",
+                            title = if (isTc) "自動連播下一章" else "自动连播下一章",
                             checked = settings.autoContinueNextChapter,
                             onCheckedChange = { viewModel.setAutoContinueNextChapter(it) }
                         )
@@ -610,19 +641,43 @@ fun SettingsScreen(
         }
     }
 
-    // Confirmation dialog before deleting a downloaded offline audio pack
+    // Confirmation dialog before deleting a downloaded offline audio pack or partial cache
     pendingDeletePack?.let { spec ->
         val label = spec.testament.label(isTc)
+        val currentStatus = if (spec.testament == Testament.OT) otStatus else ntStatus
+        val isInstalled = currentStatus is PackStatus.Installed
+        val partialBytes = when (currentStatus) {
+            is PackStatus.NotInstalled -> currentStatus.partialBytes
+            is PackStatus.Error -> currentStatus.partialBytes
+            else -> 0L
+        }
         val sizeStr = "%.0f MB".format(spec.sizeMb)
+        val partialStr = "%.1f MB".format(partialBytes / (1024.0 * 1024.0))
         AlertDialog(
             onDismissRequest = { pendingDeletePack = null },
-            title = { Text(if (isTc) "刪除離線音訊包" else "删除离线音频包") },
+            title = {
+                Text(
+                    if (isInstalled) {
+                        if (isTc) "刪除離線音訊包" else "删除离线音频包"
+                    } else {
+                        if (isTc) "清除下載快取" else "清除下载缓存"
+                    }
+                )
+            },
             text = {
                 Text(
-                    if (isTc) {
-                        "確定要刪除${label}離線音訊包（約 $sizeStr）嗎？刪除後需要重新下載才能離線播放。"
+                    if (isInstalled) {
+                        if (isTc) {
+                            "確定要刪除${label}離線音訊包（約 $sizeStr）嗎？刪除後需要重新下載才能離線播放。"
+                        } else {
+                            "确定要删除${label}离线音频包（约 $sizeStr）吗？删除后需要重新下载才能离线播放。"
+                        }
                     } else {
-                        "确定要删除${label}离线音频包（约 $sizeStr）吗？删除后需要重新下载才能离线播放。"
+                        if (isTc) {
+                            "確定要清除${label}未完成的下載快取（已下載 $partialStr）嗎？清除後將從頭重新下載。"
+                        } else {
+                            "确定要清除${label}未完成的下载缓存（已下载 $partialStr）吗？清除后将从头重新下载。"
+                        }
                     }
                 )
             },
@@ -634,7 +689,11 @@ fun SettingsScreen(
                     }
                 ) {
                     Text(
-                        text = if (isTc) "刪除" else "删除",
+                        text = if (isInstalled) {
+                            if (isTc) "刪除" else "删除"
+                        } else {
+                            "清除"
+                        },
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -670,14 +729,14 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
 
 ---
-第三方开源组件（Apache-2.0）：
+${if (isTc) "第三方開源元件（Apache-2.0）：" else "第三方开源组件（Apache-2.0）："}
 • AndroidX Core, Activity, Lifecycle, DataStore
 • Jetpack Compose & Material 3
 • AndroidX Media3 (ExoPlayer & MediaSession)
 • OkHttp & Kotlinx Coroutines
 
-经文文本：
-• 中文和合本（公有领域，来源 eBible.org）
+${if (isTc) "經文文本：" else "经文文本："}
+• ${if (isTc) "中文和合本（公有領域，來源 eBible.org）" else "中文和合本（公有领域，来源 eBible.org）"}
                         """.trimIndent(),
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -772,7 +831,10 @@ private fun AudioPackCard(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             IconButton(onClick = onDelete) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除")
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = if (isTraditional) "刪除" else "删除"
+                                )
                             }
                         }
                     }
@@ -795,16 +857,26 @@ private fun AudioPackCard(
                             is PackStatus.NotInstalled -> status.partialBytes
                             is PackStatus.Error -> status.partialBytes
                         }
-                        Button(onClick = onDownload) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                if (partial > 0L) {
-                                    if (isTraditional) "繼續下載" else "继续下载"
-                                } else {
-                                    if (isTraditional) "下載" else "下载"
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (partial > 0L) {
+                                IconButton(onClick = onDelete) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = if (isTraditional) "清除快取" else "清除缓存"
+                                    )
                                 }
-                            )
+                            }
+                            Button(onClick = onDownload) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (partial > 0L) {
+                                        if (isTraditional) "繼續下載" else "继续下载"
+                                    } else {
+                                        if (isTraditional) "下載" else "下载"
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -834,7 +906,7 @@ private fun AudioPackCard(
                 is PackStatus.Error -> {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = status.message,
+                        text = status.message(isTraditional),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error
                     )

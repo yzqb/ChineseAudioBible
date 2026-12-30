@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -29,14 +30,24 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
@@ -53,11 +64,31 @@ fun SearchScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val isTc = settings.isTraditional
 
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val listState = rememberLazyListState()
+
+    // Auto-focus search field and pop up IME immediately upon entering SearchScreen
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
+
+    // Hide keyboard automatically when scrolling through search results
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            keyboardController?.hide()
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = {
+                        keyboardController?.hide()
+                        onBack()
+                    }) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -87,7 +118,9 @@ fun SearchScreen(
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
             )
 
             Spacer(Modifier.height(10.dp))
@@ -118,12 +151,13 @@ fun SearchScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (isTc) "未找到相符經文" else "未找到相符经文",
+                        text = if (isTc) "未找到相關經文" else "未找到相关经文",
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -136,7 +170,10 @@ fun SearchScreen(
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onNavigateToVerse(item.bookId, item.chapter, item.verse) }
+                                .clickable {
+                                    keyboardController?.hide()
+                                    onNavigateToVerse(item.bookId, item.chapter, item.verse)
+                                }
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Text(
@@ -149,26 +186,46 @@ fun SearchScreen(
                                 val text = item.text(isTc)
                                 val q = searchState.query.trim()
                                 val highlighted = buildAnnotatedString {
-                                    val idx = text.indexOf(q, ignoreCase = true)
-                                    if (q.isNotEmpty() && idx >= 0) {
-                                        append(text.substring(0, idx))
-                                        withStyle(
-                                            SpanStyle(
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                background = MaterialTheme.colorScheme.primaryContainer,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        ) {
-                                            append(text.substring(idx, idx + q.length))
-                                        }
-                                        append(text.substring(idx + q.length))
-                                    } else {
+                                    if (q.isEmpty()) {
                                         append(text)
+                                    } else {
+                                        var cursor = 0
+                                        while (cursor < text.length) {
+                                            val idx = text.indexOf(q, startIndex = cursor, ignoreCase = true)
+                                            if (idx < 0) {
+                                                append(text.substring(cursor))
+                                                break
+                                            }
+                                            if (idx > cursor) {
+                                                append(text.substring(cursor, idx))
+                                            }
+                                            withStyle(
+                                                SpanStyle(
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    background = MaterialTheme.colorScheme.primaryContainer,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            ) {
+                                                append(text.substring(idx, idx + q.length))
+                                            }
+                                            cursor = idx + q.length
+                                        }
                                     }
                                 }
                                 Text(
                                     text = highlighted,
-                                    style = MaterialTheme.typography.bodyLarge
+                                    style = TextStyle(
+                                        fontSize = settings.fontSizeSp.sp,
+                                        lineHeight = settings.effectiveLineHeightSp().sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        lineHeightStyle = LineHeightStyle(
+                                            alignment = LineHeightStyle.Alignment.Center,
+                                            trim = LineHeightStyle.Trim.Both
+                                        )
+                                    ),
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }

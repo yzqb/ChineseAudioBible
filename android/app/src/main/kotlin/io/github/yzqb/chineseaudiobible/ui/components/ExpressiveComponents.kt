@@ -343,7 +343,7 @@ fun JustifiedScriptureText(
         platformStyle = PlatformTextStyle(includeFontPadding = false),
         lineHeightStyle = LineHeightStyle(
             alignment = LineHeightStyle.Alignment.Center,
-            trim = LineHeightStyle.Trim.None
+            trim = LineHeightStyle.Trim.Both
         )
     )
     if (!justify) {
@@ -372,54 +372,45 @@ fun JustifiedScriptureText(
             if (layout.lineCount <= 1) {
                 Text(text = text, style = baseStyle, modifier = Modifier.fillMaxWidth())
             } else {
-                val lines = remember(layout, text, density, maxWidthPx, fontSize) {
+                val justifiedText = remember(layout, text, density, maxWidthPx, fontSize) {
                     val charPx = with(density) { fontSize.toPx() }
-                    buildList {
+                    buildAnnotatedString {
+                        var appendedAny = false
                         for (i in 0 until layout.lineCount) {
                             val start = layout.getLineStart(i)
                             val rawEnd = layout.getLineEnd(i, visibleEnd = true)
                             if (rawEnd <= start) continue
+                            if (appendedAny) append('\n')
+                            appendedAny = true
                             val rawLine = text.subSequence(start, rawEnd)
                             val isHardEnd = (i == layout.lineCount - 1) ||
                                 (rawEnd < text.length && text[rawEnd] == '\n')
-                            if (isHardEnd || rawLine.length < 4) {
-                                add(rawLine)
-                            } else {
+                            val lineStartInOut = length
+                            append(rawLine)
+                            if (!isHardEnd && rawLine.length >= 4) {
                                 val lineWidthPx = layout.getLineRight(i) - layout.getLineLeft(i)
                                 val remainingPx = (maxWidthPx.toFloat() - lineWidthPx).coerceAtLeast(0f)
                                 if (remainingPx > 1f && remainingPx < charPx * 2.5f) {
                                     val extraSp = with(density) {
-                                        ((remainingPx * 0.96f) / (rawLine.length - 1)).toSp()
+                                        ((remainingPx * 0.95f) / (rawLine.length - 1)).toSp()
                                     }
-                                    add(
-                                        buildAnnotatedString {
-                                            append(rawLine)
-                                            addStyle(
-                                                SpanStyle(letterSpacing = extraSp),
-                                                start = 0,
-                                                end = rawLine.length - 1
-                                            )
-                                        }
+                                    addStyle(
+                                        SpanStyle(letterSpacing = extraSp),
+                                        start = lineStartInOut,
+                                        end = lineStartInOut + rawLine.length - 1
                                     )
-                                } else {
-                                    add(rawLine)
                                 }
                             }
                         }
                     }
                 }
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    lines.forEach { line ->
-                        Text(
-                            text = line,
-                            style = baseStyle,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Visible,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
+                Text(
+                    text = justifiedText,
+                    style = baseStyle,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }

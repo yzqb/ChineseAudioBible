@@ -26,10 +26,14 @@ enum class AudioDownloadSource {
     GH_PROXY
 }
 
-enum class PageMarginSize(val startDp: Int, val endDp: Int) {
-    NARROW(26, 16),
-    MEDIUM(34, 22),
-    WIDE(46, 34);
+enum class PageMarginSize(
+    val startDp: Int,
+    val endDp: Int,
+    val highlightHorizontalDp: Int
+) {
+    NARROW(28, 16, 4),
+    MEDIUM(34, 22, 8),
+    WIDE(46, 34, 16);
 
     fun label(isTraditional: Boolean): String = when (this) {
         NARROW -> "窄"
@@ -133,7 +137,7 @@ data class AppSettings(
     val paletteStyle: ColorPaletteStyle = ColorPaletteStyle.STANDARD,
     val audioSource: AudioDownloadSource = AudioDownloadSource.GITHUB,
     val fontSizeSp: Float = 18f,
-    val lineHeightMultiplier: Float = 1.5f,
+    val lineHeightMultiplier: Float = 1.4f,
     val pageMargin: PageMarginSize = PageMarginSize.MEDIUM,
     val showProperNameUnderline: Boolean = true,
     val showCrossRefs: Boolean = true,

@@ -125,22 +125,22 @@ class BiblePlaybackService : MediaSessionService() {
             .build()
         mediaSession = session
 
-        updateNotificationButtons(session, currentSeekIncrementSec)
+        updateNotificationButtons(session, currentSeekIncrementSec, isTraditional = false)
 
-        // Dynamically update notification rewind/forward buttons whenever user changes seek seconds
+        // Dynamically update notification rewind/forward buttons whenever user changes seek seconds or language
         serviceScope.launch {
             app.userPreferences.settingsFlow
-                .map { it.seekIncrementSeconds }
+                .map { it.seekIncrementSeconds to it.isTraditional }
                 .distinctUntilChanged()
-                .collect { sec ->
+                .collect { (sec, isTc) ->
                     currentSeekIncrementSec = sec
-                    mediaSession?.let { updateNotificationButtons(it, sec) }
+                    mediaSession?.let { updateNotificationButtons(it, sec, isTc) }
                 }
         }
     }
 
     @OptIn(UnstableApi::class)
-    private fun updateNotificationButtons(session: MediaSession, seconds: Int) {
+    private fun updateNotificationButtons(session: MediaSession, seconds: Int, isTraditional: Boolean) {
         val backIcon = when (seconds) {
             5 -> CommandButton.ICON_SKIP_BACK_5
             10 -> CommandButton.ICON_SKIP_BACK_10
@@ -161,7 +161,7 @@ class BiblePlaybackService : MediaSessionService() {
             .build()
 
         val forwardBtn = CommandButton.Builder(forwardIcon)
-            .setDisplayName("快进 $seconds 秒")
+            .setDisplayName(if (isTraditional) "快進 $seconds 秒" else "快进 $seconds 秒")
             .setSessionCommand(SessionCommand(ACTION_SEEK_FORWARD, Bundle.EMPTY))
             .setSlots(CommandButton.SLOT_FORWARD)
             .build()

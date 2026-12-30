@@ -60,7 +60,7 @@ class UserPreferences(private val context: Context) {
                 AudioDownloadSource.entries.firstOrNull { it.name == name }
             } ?: AudioDownloadSource.GITHUB,
             fontSizeSp = snapFontSize(p[Keys.FONT_SIZE_SP] ?: 18f),
-            lineHeightMultiplier = snapLineHeight(p[Keys.LINE_HEIGHT_MULT] ?: 1.5f),
+            lineHeightMultiplier = snapLineHeight(p[Keys.LINE_HEIGHT_MULT] ?: 1.4f),
             pageMargin = p[Keys.PAGE_MARGIN]?.let { name ->
                 PageMarginSize.entries.firstOrNull { it.name == name }
             } ?: PageMarginSize.MEDIUM,
@@ -131,7 +131,8 @@ class UserPreferences(private val context: Context) {
     }
 
     private fun snapLineHeight(mult: Float): Float {
-        return (round(mult * 10f) / 10f).coerceIn(1.0f, 2.0f)
+        val stepIdx = round((mult - 1.0f) / 0.2f).toInt().coerceIn(0, 5)
+        return (10 + stepIdx * 2) / 10f
     }
 
     private fun normalizeSeekIncrement(seconds: Int): Int {

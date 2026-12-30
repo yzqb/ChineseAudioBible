@@ -58,6 +58,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -149,7 +152,7 @@ fun BookmarksScreen(
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                         }
                     },
-                    title = { Text(if (isTc) "書籤收藏" else "书签收藏") },
+                    title = { Text(if (isTc) "書籤" else "书签") },
                     actions = {
                         if (bookmarks.isNotEmpty()) {
                             IconButton(onClick = { selectionMode = true }) {
@@ -172,7 +175,7 @@ fun BookmarksScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (isTc) "還沒有書籤，長按任意一節經文即可收藏" else "还没有书签，长按任意一节经文即可收藏",
+                    text = if (isTc) "暫無書籤，長按任意經文即可添加" else "暂无书签，长按任意经文即可添加",
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -398,8 +401,16 @@ private fun BookmarkRowCard(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = item.text(isTc),
-                    fontSize = settings.fontSizeSp.sp,
-                    lineHeight = settings.effectiveLineHeightSp().sp,
+                    style = TextStyle(
+                        fontSize = settings.fontSizeSp.sp,
+                        lineHeight = settings.effectiveLineHeightSp().sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        lineHeightStyle = LineHeightStyle(
+                            alignment = LineHeightStyle.Alignment.Center,
+                            trim = LineHeightStyle.Trim.Both
+                        )
+                    ),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )

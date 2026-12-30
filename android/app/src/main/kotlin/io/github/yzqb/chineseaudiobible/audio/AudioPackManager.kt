@@ -36,7 +36,13 @@ sealed interface PackStatus {
     }
     data object Verifying : PackStatus
     data class Installed(val fileCount: Int) : PackStatus
-    data class Error(val message: String, val partialBytes: Long = 0L) : PackStatus
+    data class Error(
+        val messageSc: String,
+        val messageTc: String,
+        val partialBytes: Long = 0L
+    ) : PackStatus {
+        fun message(isTraditional: Boolean): String = if (isTraditional) messageTc else messageSc
+    }
 }
 
 class AudioPackManager(private val context: Context) {
@@ -149,7 +155,11 @@ class AudioPackManager(private val context: Context) {
                 val neededBytes = (spec.sizeBytes - existingBytes).coerceAtLeast(0L) + 80L * 1024 * 1024
                 if (availableInternalBytes() < neededBytes) {
                     val needGb = "%.2f GB".format(neededBytes / (1024.0 * 1024.0 * 1024.0))
-                    flow.value = PackStatus.Error("手机剩余存储空间不足（需预留约 $needGb）", existingBytes)
+                    flow.value = PackStatus.Error(
+                        messageSc = "手机剩余存储空间不足（需预留约 $needGb）",
+                        messageTc = "手機剩餘儲存空間不足（需預留約 $needGb）",
+                        partialBytes = existingBytes
+                    )
                     return@launch
                 }
 
@@ -163,7 +173,8 @@ class AudioPackManager(private val context: Context) {
 
                 if (downloaded < spec.sizeBytes) {
                     val urls = AudioPackConfig.candidateUrls(spec, source)
-                    var lastError: String? = null
+                    var lastErrorSc: String? = null
+                    var lastErrorTc: String? = null
                     var success = false
 
                     for (url in urls) {
@@ -180,7 +191,8 @@ class AudioPackManager(private val context: Context) {
 
                             call.execute().use { resp ->
                                 if (!resp.isSuccessful && resp.code != 206) {
-                                    lastError = "下载失败 (HTTP ${resp.code})"
+                                    lastErrorSc = "下载失败 (HTTP ${resp.code})"
+                                    lastErrorTc = "下載失敗 (HTTP ${resp.code})"
                                     return@use
                                 }
                                 val append = resp.code == 206 && downloaded > 0L
@@ -191,7 +203,8 @@ class AudioPackManager(private val context: Context) {
                                     streamingDigest = null
                                 }
                                 val body = resp.body ?: run {
-                                    lastError = "服务器返回空内容"
+                                    lastErrorSc = "服务器返回空内容"
+                                    lastErrorTc = "伺服器傳回空內容"
                                     return@use
                                 }
                                 val totalBytes = if (append) {
@@ -240,14 +253,19 @@ class AudioPackManager(private val context: Context) {
                         } catch (e: Exception) {
                             activeCalls.remove(testament)
                             if (!isActive) throw CancellationException("Download paused")
-                            lastError = e.localizedMessage ?: "网络连接中断"
+                            lastErrorSc = e.localizedMessage ?: "网络连接中断"
+                            lastErrorTc = e.localizedMessage ?: "網路連線中斷"
                         }
                     }
 
                     if (!isActive) return@launch
                     if (!success) {
                         val partial = if (partFile.exists()) partFile.length() else 0L
-                        flow.value = PackStatus.Error(lastError ?: "下载失败，可切换下载源后继续", partial)
+                        flow.value = PackStatus.Error(
+                            messageSc = lastErrorSc ?: "下载失败，可切换下载源后继续",
+                            messageTc = lastErrorTc ?: "下載失敗，可切換下載來源後繼續",
+                            partialBytes = partial
+                        )
                         return@launch
                     }
                 }
@@ -259,7 +277,11 @@ class AudioPackManager(private val context: Context) {
                 val actualSha = streamingDigest?.digest()?.toHexString() ?: computeSha256(partFile)
                 if (!actualSha.equals(spec.sha256, ignoreCase = true)) {
                     partFile.delete()
-                    flow.value = PackStatus.Error("文件完整性校验失败，请重新下载", 0L)
+                    flow.value = PackStatus.Error(
+                        messageSc = "文件完整性校验失败，请重新下载",
+                        messageTc = "檔案完整性校驗失敗，請重新下載",
+                        partialBytes = 0L
+                    )
                     return@launch
                 }
 
@@ -285,7 +307,11 @@ class AudioPackManager(private val context: Context) {
                 throw ce
             } catch (e: Exception) {
                 val partial = if (partFile.exists()) partFile.length() else 0L
-                flow.value = PackStatus.Error(e.localizedMessage ?: "网络异常，可点击继续断点下载", partial)
+                flow.value = PackStatus.Error(
+                    messageSc = e.localizedMessage ?: "网络异常，点击继续下载",
+                    messageTc = e.localizedMessage ?: "網路異常，點擊繼續下載",
+                    partialBytes = partial
+                )
             } finally {
                 activeCalls.remove(testament)
                 activeJobs.remove(testament)

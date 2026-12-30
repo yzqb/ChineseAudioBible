@@ -330,6 +330,10 @@ fun ReaderScreen(
 
     val topAppBarScrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior()
 
+    LaunchedEffect(readerState.currentBook?.id, readerState.currentChapter) {
+        topAppBarScrollBehavior.state.heightOffset = 0f
+    }
+
     Scaffold(
         modifier = Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
@@ -457,7 +461,7 @@ fun ReaderScreen(
                                 ) {
                                     Icon(
                                         Icons.Rounded.Close,
-                                        contentDescription = "关闭",
+                                        contentDescription = if (isTc) "關閉" else "关闭",
                                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -628,19 +632,20 @@ fun ReaderScreen(
                         val canPrev = (readerState.currentBook?.id ?: 1) > 1 || readerState.currentChapter > 1
                         val canNext = (readerState.currentBook?.id ?: 66) < 66 ||
                             readerState.currentChapter < (readerState.currentBook?.chapterCount ?: 1)
+                        val chapterUnit = if (readerState.currentBook?.id == 19) "篇" else "章"
                         FilledTonalButton(
                             onClick = { viewModel.goToPreviousChapter(syncAudio = false) },
                             enabled = canPrev
                         ) {
                             Icon(Icons.Rounded.SkipPrevious, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
-                            Text("上一章")
+                            Text("上一$chapterUnit")
                         }
                         FilledTonalButton(
                             onClick = { viewModel.goToNextChapter(syncAudio = false) },
                             enabled = canNext
                         ) {
-                            Text("下一章")
+                            Text("下一$chapterUnit")
                             Spacer(Modifier.width(4.dp))
                             Icon(Icons.Rounded.SkipNext, contentDescription = null)
                         }
@@ -751,49 +756,47 @@ fun ReaderScreen(
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
                 )
                 ListItem(
-                    headlineContent = { Text(if (isTc) "從本節開始播放" else "从本节开始播放") },
-                    leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
-                    modifier = Modifier.clickable {
+                    onClick = {
                         selectedVerseForActions = null
                         autoScrollPausedByDrag = false
                         viewModel.playFromVerse(verse, forcePlay = true)
-                    }
-                )
+                    },
+                    leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) }
+                ) {
+                    Text(if (isTc) "從本節開始播放" else "从本节开始播放")
+                }
                 ListItem(
-                    headlineContent = {
-                        Text(
-                            if (isBookmarked) {
-                                if (isTc) "取消書籤收藏" else "取消书签收藏"
-                            } else {
-                                if (isTc) "加入書籤收藏" else "加入书签收藏"
+                    onClick = {
+                        selectedVerseForActions = null
+                        viewModel.toggleBookmark(verse.bookId, verse.chapter, verse.verse) { added ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (added) {
+                                        if (isTc) "已添加書籤" else "已添加书签"
+                                    } else {
+                                        if (isTc) "已移除書籤" else "已移除书签"
+                                    }
+                                )
                             }
-                        )
+                        }
                     },
                     leadingContent = {
                         Icon(
                             if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                             contentDescription = null
                         )
-                    },
-                    modifier = Modifier.clickable {
-                        selectedVerseForActions = null
-                        viewModel.toggleBookmark(verse.bookId, verse.chapter, verse.verse) { added ->
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    if (added) {
-                                        if (isTc) "已加入書籤" else "已加入书签"
-                                    } else {
-                                        if (isTc) "已取消書籤" else "已取消书签"
-                                    }
-                                )
-                            }
-                        }
                     }
-                )
+                ) {
+                    Text(
+                        if (isBookmarked) {
+                            if (isTc) "移除書籤" else "移除书签"
+                        } else {
+                            if (isTc) "添加書籤" else "添加书签"
+                        }
+                    )
+                }
                 ListItem(
-                    headlineContent = { Text(if (isTc) "複製經文" else "复制经文") },
-                    leadingContent = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
-                    modifier = Modifier.clickable {
+                    onClick = {
                         selectedVerseForActions = null
                         val clipText = "$bookName ${verse.chapter}:${verse.verse} ${verse.text(isTc)}"
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -801,17 +804,21 @@ fun ReaderScreen(
                         scope.launch {
                             snackbarHostState.showSnackbar(if (isTc) "已複製到剪貼簿" else "已复制到剪贴板")
                         }
-                    }
-                )
+                    },
+                    leadingContent = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) }
+                ) {
+                    Text(if (isTc) "複製經文" else "复制经文")
+                }
                 if (verse.footnotes(isTc).isNotEmpty()) {
                     ListItem(
-                        headlineContent = { Text(if (isTc) "查看譯者腳註" else "查看译者脚注") },
-                        leadingContent = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                        modifier = Modifier.clickable {
+                        onClick = {
                             selectedVerseForActions = null
                             selectedFootnotesVerse = verse
-                        }
-                    )
+                        },
+                        leadingContent = { Icon(Icons.Rounded.Info, contentDescription = null) }
+                    ) {
+                        Text(if (isTc) "查看腳註" else "查看脚注")
+                    }
                 }
             }
         }
@@ -827,7 +834,7 @@ fun ReaderScreen(
                     .padding(bottom = 28.dp)
             ) {
                 Text(
-                    text = "$bookName ${verse.chapter}:${verse.verse} · " + if (isTc) "譯者腳註" else "译者脚注",
+                    text = "$bookName ${verse.chapter}:${verse.verse} · " + if (isTc) "腳註" else "脚注",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -841,7 +848,7 @@ fun ReaderScreen(
                             .padding(vertical = 4.dp)
                     ) {
                         Text(
-                            text = "[注${idx + 1}] $note",
+                            text = "[${if (isTc) "註" else "注"}${idx + 1}] $note",
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(14.dp)
                         )
@@ -897,13 +904,15 @@ private fun VerseItemRow(
         richStr,
         settings.showProperNameUnderline,
         selahColor,
-        footnoteColor
+        footnoteColor,
+        isTc
     ) {
         RichScriptureParser.buildVerseAnnotatedString(
             rich = richStr,
             showProperNameUnderline = settings.showProperNameUnderline,
             selahColor = selahColor,
-            footnoteColor = footnoteColor
+            footnoteColor = footnoteColor,
+            isTraditional = isTc
         )
     }
 
@@ -971,6 +980,10 @@ private fun VerseItemRow(
 
         // Full-width clickable row: optically balanced margins + CJK full justification,
         // while the verse number hangs cleanly in the upper-left margin without displacing line 1.
+        val animatedHighlightPad by animateDpAsState(
+            targetValue = settings.pageMargin.highlightHorizontalDp.dp,
+            label = "verse_highlight_pad"
+        )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -983,10 +996,7 @@ private fun VerseItemRow(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .padding(
-                            start = (startMargin - 8.dp).coerceAtLeast(4.dp),
-                            end = (endMargin - 8.dp).coerceAtLeast(4.dp)
-                        )
+                        .padding(horizontal = animatedHighlightPad)
                         .clip(RoundedCornerShape(16.dp))
                         .background(containerColor)
                 )
@@ -997,7 +1007,7 @@ private fun VerseItemRow(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .width((startMargin - 10.dp).coerceAtLeast(16.dp))
-                    .padding(top = 9.dp)
+                    .padding(top = 10.dp)
             ) {
                 Text(
                     text = "${verse.verse}",
@@ -1168,7 +1178,7 @@ private fun FloatingAudioPlayerDock(
                                 )
                                 Spacer(Modifier.width(3.dp))
                                 Text(
-                                    text = if (isTraditional) "回到朗讀位置" else "回到朗读位置",
+                                    text = "回到播放位置",
                                     fontSize = 11.sp,
                                     lineHeight = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -1228,7 +1238,7 @@ private fun FloatingAudioPlayerDock(
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = when (playback.sleepMode) {
-                                        SleepTimerMode.EndOfChapter -> if (isTraditional) "本章後" else "本章后"
+                                        SleepTimerMode.EndOfChapter -> "播完本章"
                                         is SleepTimerMode.Minutes -> formatDurationMs(playback.sleepRemainingMs)
                                         SleepTimerMode.Off -> ""
                                     },
@@ -1273,6 +1283,7 @@ private fun FloatingAudioPlayerDock(
                 SeekStepButton(
                     seconds = seekIncrementSeconds,
                     isForward = false,
+                    isTraditional = isTraditional,
                     enabled = hasLoadedAudio,
                     onClick = onSeekBack
                 )
@@ -1291,7 +1302,11 @@ private fun FloatingAudioPlayerDock(
                             } else {
                                 Icons.Rounded.PlayArrow
                             },
-                            contentDescription = if (playback.isPlaying) "暂停" else "播放",
+                            contentDescription = if (playback.isPlaying) {
+                                if (isTraditional) "暫停" else "暂停"
+                            } else {
+                                "播放"
+                            },
                             modifier = Modifier.size(30.dp)
                         )
                     }
@@ -1300,6 +1315,7 @@ private fun FloatingAudioPlayerDock(
                 SeekStepButton(
                     seconds = seekIncrementSeconds,
                     isForward = true,
+                    isTraditional = isTraditional,
                     enabled = hasLoadedAudio,
                     onClick = onSeekForward
                 )
@@ -1320,6 +1336,7 @@ private fun FloatingAudioPlayerDock(
 private fun SeekStepButton(
     seconds: Int,
     isForward: Boolean,
+    isTraditional: Boolean,
     enabled: Boolean,
     onClick: () -> Unit
 ) {
@@ -1330,11 +1347,16 @@ private fun SeekStepButton(
         isForward && seconds == 10 -> Icons.Rounded.Forward10
         else -> null
     }
+    val stepDesc = if (isForward) {
+        if (isTraditional) "快進 $seconds 秒" else "快进 $seconds 秒"
+    } else {
+        "快退 $seconds 秒"
+    }
     IconButton(onClick = onClick, enabled = enabled) {
         if (presetIcon != null) {
             Icon(
                 imageVector = presetIcon,
-                contentDescription = if (isForward) "快进 $seconds 秒" else "快退 $seconds 秒",
+                contentDescription = stepDesc,
                 modifier = Modifier.size(26.dp)
             )
         } else {
@@ -1342,7 +1364,7 @@ private fun SeekStepButton(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = if (isForward) Icons.Rounded.Update else Icons.Rounded.Replay,
-                    contentDescription = if (isForward) "快进 $seconds 秒" else "快退 $seconds 秒",
+                    contentDescription = stepDesc,
                     modifier = Modifier.size(28.dp)
                 )
                 Text(
@@ -1390,7 +1412,7 @@ private fun SpeedControlSheet(
                     onClick = { onSetSpeed((currentSpeed - 0.1f).coerceAtLeast(0.5f)) },
                     enabled = currentSpeed > 0.51f
                 ) {
-                    Icon(Icons.Rounded.Remove, contentDescription = "减速")
+                    Icon(Icons.Rounded.Remove, contentDescription = if (isTraditional) "減速" else "减速")
                 }
 
                 Text(
@@ -1525,7 +1547,7 @@ private fun SleepTimerSheet(
 
                 val itemsList: List<Pair<SleepTimerMode, String>> = listOf(
                     SleepTimerMode.Off to (if (isTraditional) "關閉" else "关闭"),
-                    SleepTimerMode.EndOfChapter to (if (isTraditional) "當前章播完後停止" else "当前章播完后停止"),
+                    SleepTimerMode.EndOfChapter to "播完本章停止",
                     SleepTimerMode.Minutes(15) to (if (isTraditional) "15 分鐘" else "15 分钟"),
                     SleepTimerMode.Minutes(30) to (if (isTraditional) "30 分鐘" else "30 分钟"),
                     SleepTimerMode.Minutes(60) to (if (isTraditional) "1 小時" else "1 小时"),
@@ -1630,9 +1652,14 @@ private fun SleepTimerSheet(
                             }
                         },
                         enabled = customMinutes > 5,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                     ) {
-                        Text(if (isTraditional) "-5分" else "-5分", maxLines = 1)
+                        Text(
+                            text = if (isTraditional) "-5 分鐘" else "-5 分钟",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                     Slider(
                         state = customSliderState,
@@ -1655,9 +1682,14 @@ private fun SleepTimerSheet(
                             }
                         },
                         enabled = customMinutes < 180,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                     ) {
-                        Text(if (isTraditional) "+5分" else "+5分", maxLines = 1)
+                        Text(
+                            text = if (isTraditional) "+5 分鐘" else "+5 分钟",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
 
@@ -1676,7 +1708,12 @@ private fun SleepTimerSheet(
                             },
                             label = {
                                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    Text("${m}分", maxLines = 1)
+                                    Text(
+                                        text = if (isTraditional) "$m 分鐘" else "$m 分钟",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             },
                             modifier = Modifier.weight(1f)

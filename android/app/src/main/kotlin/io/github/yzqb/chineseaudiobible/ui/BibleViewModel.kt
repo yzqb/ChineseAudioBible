@@ -123,7 +123,13 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             player.chapterChangedEvents.collect { (bookId, chapter) ->
-                loadChapter(bookId, chapter, scrollToVerse = 1, highlightVerse = null)
+                val curReader = _readerState.value
+                val curPb = playbackState.value
+                val wasFollowing = curReader.currentBook?.id == curPb.playingBookId &&
+                    curReader.currentChapter == curPb.playingChapter
+                if (wasFollowing) {
+                    loadChapter(bookId, chapter, scrollToVerse = 1, highlightVerse = null)
+                }
             }
         }
 
@@ -240,8 +246,9 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         val state = _readerState.value
         val pb = playbackState.value
         val wasPlaying = pb.isPlaying
-        val baseBookId = if (syncAudio && pb.playingBookId != null) pb.playingBookId else state.currentBook?.id ?: return
-        val baseChapter = if (syncAudio && pb.playingBookId != null && pb.playingChapter != null) pb.playingChapter else state.currentChapter
+        val anchorToAudio = syncAudio && wasPlaying && pb.playingBookId != null && pb.playingChapter != null
+        val baseBookId = if (anchorToAudio) pb.playingBookId!! else state.currentBook?.id ?: return
+        val baseChapter = if (anchorToAudio) pb.playingChapter!! else state.currentChapter
         val baseBook = state.books.firstOrNull { it.id == baseBookId } ?: state.currentBook ?: return
         val target: Pair<Int, Int> = if (baseChapter > 1) {
             baseBook.id to (baseChapter - 1)
@@ -261,8 +268,9 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         val state = _readerState.value
         val pb = playbackState.value
         val wasPlaying = pb.isPlaying
-        val baseBookId = if (syncAudio && pb.playingBookId != null) pb.playingBookId else state.currentBook?.id ?: return
-        val baseChapter = if (syncAudio && pb.playingBookId != null && pb.playingChapter != null) pb.playingChapter else state.currentChapter
+        val anchorToAudio = syncAudio && wasPlaying && pb.playingBookId != null && pb.playingChapter != null
+        val baseBookId = if (anchorToAudio) pb.playingBookId!! else state.currentBook?.id ?: return
+        val baseChapter = if (anchorToAudio) pb.playingChapter!! else state.currentChapter
         val baseBook = state.books.firstOrNull { it.id == baseBookId } ?: state.currentBook ?: return
         val target: Pair<Int, Int> = if (baseChapter < baseBook.chapterCount) {
             baseBook.id to (baseChapter + 1)
@@ -444,7 +452,7 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
     fun resetTypographyDefaults() {
         viewModelScope.launch {
             prefs.setFontSizeSp(18f)
-            prefs.setLineHeightMultiplier(1.5f)
+            prefs.setLineHeightMultiplier(1.4f)
             prefs.setPageMargin(PageMarginSize.MEDIUM)
         }
     }

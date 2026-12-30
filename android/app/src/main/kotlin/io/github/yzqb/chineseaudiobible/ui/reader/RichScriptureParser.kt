@@ -31,7 +31,7 @@ object RichScriptureParser {
         """\{\{(.*?)\}\}|<<(.*?)>>|\[f:(\d+)\]"""
     )
 
-    fun parseSegments(rich: String): List<RichSegment> {
+    fun parseSegments(rich: String, isTraditional: Boolean = false): List<RichSegment> {
         val normalized = rich.replace("[[", "").replace("]]", "")
         val result = mutableListOf<RichSegment>()
         var cursor = 0
@@ -48,7 +48,8 @@ object RichScriptureParser {
                 }
                 m.groups[3] != null -> {
                     val idx = m.groupValues[3].toIntOrNull() ?: 0
-                    result.add(RichSegment(RichSegmentType.FOOTNOTE_REF, "注${idx + 1}", idx))
+                    val prefix = if (isTraditional) "註" else "注"
+                    result.add(RichSegment(RichSegmentType.FOOTNOTE_REF, "$prefix${idx + 1}", idx))
                 }
             }
             cursor = m.range.last + 1
@@ -63,9 +64,10 @@ object RichScriptureParser {
         rich: String,
         showProperNameUnderline: Boolean,
         selahColor: Color,
-        footnoteColor: Color
+        footnoteColor: Color,
+        isTraditional: Boolean = false
     ): AnnotatedString {
-        val segments = parseSegments(rich)
+        val segments = parseSegments(rich, isTraditional = isTraditional)
         return buildAnnotatedString {
             for (seg in segments) {
                 when (seg.type) {

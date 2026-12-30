@@ -225,7 +225,7 @@ class BiblePlayerController(
                 mc.pause()
                 return@launch
             }
-            if (mc != null && mc.isConnected && cur.playingBookId == currentViewBookId && cur.playingChapter == currentViewChapter && mc.mediaItemCount > 0) {
+            if (mc != null && mc.isConnected && cur.playingBookId != null && mc.mediaItemCount > 0) {
                 if (mc.playbackState == Player.STATE_ENDED) {
                     mc.seekTo(0L)
                 }
@@ -262,9 +262,10 @@ class BiblePlayerController(
             val bid = cur.playingBookId ?: return@launch
             val ch = cur.playingChapter ?: return@launch
             val prev = findPreviousChapter(bid, ch) ?: return@launch
+            val wasPlaying = controller?.isPlaying ?: cur.isPlaying
             val settings = userPreferences.settingsFlow.first()
             _chapterChangedEvents.tryEmit(prev)
-            playChapterOrSeek(prev.first, prev.second, 0L, settings.isTraditional)
+            playChapterOrSeek(prev.first, prev.second, 0L, settings.isTraditional, autoPlay = wasPlaying)
         }
     }
 
@@ -274,9 +275,10 @@ class BiblePlayerController(
             val bid = cur.playingBookId ?: return@launch
             val ch = cur.playingChapter ?: return@launch
             val next = findNextChapter(bid, ch) ?: return@launch
+            val wasPlaying = controller?.isPlaying ?: cur.isPlaying
             val settings = userPreferences.settingsFlow.first()
             _chapterChangedEvents.tryEmit(next)
-            playChapterOrSeek(next.first, next.second, 0L, settings.isTraditional)
+            playChapterOrSeek(next.first, next.second, 0L, settings.isTraditional, autoPlay = wasPlaying)
         }
     }
 
