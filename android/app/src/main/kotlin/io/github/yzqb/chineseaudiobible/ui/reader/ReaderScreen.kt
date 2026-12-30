@@ -10,6 +10,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -44,9 +46,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -80,7 +80,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -89,6 +88,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -122,16 +122,11 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.Placeholder
-import androidx.compose.ui.text.PlaceholderVerticalAlign
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -394,8 +389,6 @@ fun ReaderScreen(
             animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
             label = "reader_margin"
         )
-        val boxHorizPad = 8.dp
-        val listHorizPad = (animatedHorizontalMargin - boxHorizPad).coerceAtLeast(4.dp)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -466,14 +459,18 @@ fun ReaderScreen(
                         .fillMaxWidth()
                         .nestedScroll(playerDockScrollConnection),
                     contentPadding = PaddingValues(
-                        start = listHorizPad,
-                        end = listHorizPad,
+                        start = 0.dp,
+                        end = 0.dp,
                         top = 8.dp,
                         bottom = 186.dp
                     )
                 ) {
                 item(key = "chapter_header") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = animatedHorizontalMargin)
+                    ) {
                         readerState.chapterInfo?.sectionHeader(isTc)?.let { hdr ->
                             Text(
                                 text = hdr,
@@ -544,6 +541,7 @@ fun ReaderScreen(
                             color = bg,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(horizontal = animatedHorizontalMargin)
                                 .padding(bottom = 12.dp)
                         ) {
                             Row(
@@ -581,6 +579,7 @@ fun ReaderScreen(
                         verse = verse,
                         books = readerState.books,
                         settings = settings,
+                        horizontalMargin = animatedHorizontalMargin,
                         isActive = isActive,
                         isSearchHighlighted = isSearchHighlighted,
                         isBookmarked = isBookmarked,
@@ -606,6 +605,7 @@ fun ReaderScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = animatedHorizontalMargin)
                             .padding(top = 20.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -633,39 +633,6 @@ fun ReaderScreen(
             }
             }
 
-            // Solid Material 3 ExtendedFloatingActionButton whenever the active verse scrolls off-screen
-            AnimatedVisibility(
-                visible = isPlayingCurrentChapter && activeVerseTargetIndex != null && !isActiveVerseVisible,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 166.dp)
-            ) {
-                ExtendedFloatingActionButton(
-                    onClick = {
-                        autoScrollPausedByDrag = false
-                        val target = activeVerseTargetIndex ?: return@ExtendedFloatingActionButton
-                        scope.launch {
-                            listState.animateScrollToItem((target - 1).coerceAtLeast(0))
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    icon = {
-                        Icon(
-                            Icons.Rounded.MyLocation,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    text = {
-                        Text(if (isTc) "回到朗讀位置" else "回到朗读位置")
-                    }
-                )
-            }
-
             // 3-Row Podcast-Style Floating Audio Player Dock (auto-hides on scroll down while paused)
             AnimatedVisibility(
                 visible = isPlayerDockVisible,
@@ -685,6 +652,14 @@ fun ReaderScreen(
                     seekIncrementSeconds = settings.seekIncrementSeconds,
                     isPlayingCurrentChapter = isPlayingCurrentChapter,
                     isTraditional = isTc,
+                    showJumpToActive = isPlayingCurrentChapter && activeVerseTargetIndex != null && !isActiveVerseVisible,
+                    onJumpToActive = {
+                        autoScrollPausedByDrag = false
+                        val target = activeVerseTargetIndex ?: return@FloatingAudioPlayerDock
+                        scope.launch {
+                            listState.animateScrollToItem((target - 1).coerceAtLeast(0))
+                        }
+                    },
                     onSeekTo = { viewModel.seekTo(it) },
                     onPrevChapter = { viewModel.goToPreviousChapter() },
                     onSeekBack = { viewModel.seekBackward() },
@@ -862,6 +837,7 @@ private fun VerseItemRow(
     verse: Verse,
     books: List<Book>,
     settings: AppSettings,
+    horizontalMargin: Dp,
     isActive: Boolean,
     isSearchHighlighted: Boolean,
     isBookmarked: Boolean,
@@ -893,63 +869,19 @@ private fun VerseItemRow(
         isSearchHighlighted -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
     }
-    val bookmarkTint = MaterialTheme.colorScheme.tertiary
     val richStr = verse.rich(isTc)
 
     val annotated = remember(
-        verse.verse,
         richStr,
-        settings.fontSizeSp,
         settings.showProperNameUnderline,
-        isActive,
-        isSearchHighlighted,
-        isBookmarked,
         selahColor,
-        footnoteColor,
-        verseNumColor
+        footnoteColor
     ) {
-        val body = RichScriptureParser.buildVerseAnnotatedString(
+        RichScriptureParser.buildVerseAnnotatedString(
             rich = richStr,
             showProperNameUnderline = settings.showProperNameUnderline,
             selahColor = selahColor,
             footnoteColor = footnoteColor
-        )
-        buildAnnotatedString {
-            withStyle(
-                SpanStyle(
-                    fontSize = (settings.fontSizeSp * 0.62f).coerceIn(10f, 15f).sp,
-                    fontWeight = if (isActive || isSearchHighlighted) FontWeight.Bold else FontWeight.SemiBold,
-                    color = verseNumColor,
-                    baselineShift = BaselineShift(0.28f)
-                )
-            ) {
-                append("${verse.verse}")
-            }
-            if (isBookmarked) {
-                append(" ")
-                appendInlineContent("bookmark", "[★]")
-            }
-            append(" ")
-            append(body)
-        }
-    }
-
-    val inlineContent = remember(bookmarkTint) {
-        mapOf(
-            "bookmark" to InlineTextContent(
-                placeholder = Placeholder(
-                    width = 14.sp,
-                    height = 14.sp,
-                    placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
-                )
-            ) {
-                Icon(
-                    Icons.Rounded.Bookmark,
-                    contentDescription = null,
-                    tint = bookmarkTint,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
         )
     }
 
@@ -967,7 +899,7 @@ private fun VerseItemRow(
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 5.dp)
+                        modifier = Modifier.padding(start = horizontalMargin, end = horizontalMargin, bottom = 5.dp)
                     ) {
                         targets.forEach { target ->
                             Surface(
@@ -1000,7 +932,7 @@ private fun VerseItemRow(
                         text = xref,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp)
+                        modifier = Modifier.padding(start = horizontalMargin, end = horizontalMargin, bottom = 4.dp)
                     )
                 }
             }
@@ -1011,31 +943,70 @@ private fun VerseItemRow(
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 2.dp)
+                modifier = Modifier.padding(start = horizontalMargin, end = horizontalMargin, bottom = 2.dp)
             )
         }
 
-        val innerHorizPad = 8.dp
+        // Full-width clickable row: body text is strictly symmetric (left == right == horizontalMargin),
+        // while the verse number hangs cleanly in the upper-left margin without displacing line 1.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(containerColor)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongClick
                 )
-                .padding(
-                    start = if (verse.isPoetry) (innerHorizPad + 10.dp) else innerHorizPad,
-                    end = innerHorizPad,
-                    top = 7.dp,
-                    bottom = 7.dp
-                )
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            if (isActive || isSearchHighlighted) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .padding(horizontal = (horizontalMargin - 8.dp).coerceAtLeast(4.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(containerColor)
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .width((horizontalMargin - 10.dp).coerceAtLeast(18.dp))
+                    .padding(top = 9.dp)
+            ) {
+                Text(
+                    text = "${verse.verse}",
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    fontWeight = if (isActive || isSearchHighlighted) FontWeight.Bold else FontWeight.Medium,
+                    color = verseNumColor
+                )
+                if (isBookmarked) {
+                    Icon(
+                        Icons.Rounded.Bookmark,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(12.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = if (verse.isPoetry) (horizontalMargin + 12.dp) else horizontalMargin,
+                        end = horizontalMargin,
+                        top = 7.dp,
+                        bottom = 7.dp
+                    )
+            ) {
                 Text(
                     text = annotated,
-                    inlineContent = inlineContent,
                     fontSize = settings.fontSizeSp.sp,
                     lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
                     color = MaterialTheme.colorScheme.onSurface
@@ -1065,6 +1036,8 @@ private fun FloatingAudioPlayerDock(
     seekIncrementSeconds: Int,
     isPlayingCurrentChapter: Boolean,
     isTraditional: Boolean,
+    showJumpToActive: Boolean,
+    onJumpToActive: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onPrevChapter: () -> Unit,
     onSeekBack: () -> Unit,
@@ -1102,15 +1075,14 @@ private fun FloatingAudioPlayerDock(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            // Row 1: Zero-padded timeline + cancel hint on left; independent Speed & Sleep Timer pills on right
+            // Row 1: Timeline on left; compact "回到朗读" pill centered in blank space; Speed & Timer pills on right
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "${formatDurationMs(displayedPosMs)} / ${formatDurationMs(activeDurMs)}",
@@ -1133,6 +1105,49 @@ private fun FloatingAudioPlayerDock(
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showJumpToActive && !isScrubbing,
+                        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleIn(
+                            initialScale = 0.85f,
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                        ),
+                        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(
+                            targetScale = 0.85f,
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                        )
+                    ) {
+                        Surface(
+                            onClick = onJumpToActive,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Rounded.MyLocation,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    text = if (isTraditional) "回到朗讀" else "回到朗读",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -1567,8 +1582,14 @@ private fun BookChapterPickerSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        sheetState = sheetState,
+        properties = ModalBottomSheetProperties(
+            shouldDismissOnBackPress = pickedBook == null
+        )
     ) {
+        BackHandler(enabled = pickedBook != null) {
+            pickedBook = null
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1647,7 +1668,7 @@ private fun BookChapterPickerSheet(
                         fontWeight = FontWeight.SemiBold
                     )
                     TextButton(onClick = { pickedBook = null }) {
-                        Text(if (isTraditional) "返回書卷" else "返回书卷")
+                        Text("返回")
                     }
                 }
                 Spacer(Modifier.height(8.dp))

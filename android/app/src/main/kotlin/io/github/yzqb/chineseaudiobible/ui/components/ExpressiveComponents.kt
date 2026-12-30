@@ -117,7 +117,7 @@ fun WavyMediaScrubber(
 
     val isWaveActive = isPlaying && !isScrubbing && enabled && durationMs > 0L
     val amplitudeDp by animateFloatAsState(
-        targetValue = if (isWaveActive) 3f else 0f,
+        targetValue = if (isWaveActive) 1.5f else 0f,
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "wave_amplitude"
     )
@@ -130,7 +130,7 @@ fun WavyMediaScrubber(
             withFrameNanos { frameNanos ->
                 if (lastNanos != 0L) {
                     val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    wavePhase = (wavePhase + dt * (2.6f * PI.toFloat())) % (2f * PI.toFloat())
+                    wavePhase = (wavePhase + dt * (1.6f * PI.toFloat())) % (2f * PI.toFloat())
                 }
                 lastNanos = frameNanos
             }
@@ -228,7 +228,7 @@ fun WavyMediaScrubber(
         val trackLen = endX - startX
         val strokePx = 3.5.dp.toPx()
         val gapPx = 6.dp.toPx()
-        val wavelengthPx = 22.dp.toPx()
+        val wavelengthPx = 34.dp.toPx()
         val ampPx = amplitudeDp.dp.toPx()
 
         val displayedMs = if (isScrubbing && !isCancelled) scrubMs else positionMs

@@ -27,9 +27,9 @@ enum class AudioDownloadSource {
 }
 
 enum class PageMarginSize(val dp: Int) {
-    NARROW(12),
-    MEDIUM(22),
-    WIDE(36);
+    NARROW(28),
+    MEDIUM(38),
+    WIDE(50);
 
     fun label(isTraditional: Boolean): String = when (this) {
         NARROW -> "窄"

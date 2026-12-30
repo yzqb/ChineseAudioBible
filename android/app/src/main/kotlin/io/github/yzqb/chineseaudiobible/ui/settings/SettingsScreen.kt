@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -302,60 +303,47 @@ fun SettingsScreen(
                         Spacer(Modifier.height(6.dp))
 
                         val previewPad by animateDpAsState(
-                            targetValue = settings.pageMargin.dp.dp,
+                            targetValue = (settings.pageMargin.dp - 8).coerceAtLeast(20).dp,
                             animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
                             label = "preview_margin"
                         )
-                        val selahColor = MaterialTheme.colorScheme.tertiary
-                        val footnoteColor = MaterialTheme.colorScheme.primary
                         val verseNumColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                        val sampleRich = if (isTc) {
-                            "{{示巴女王}}聽見{{所羅門}}的名聲，就來到{{耶路撒冷}}，要用難解的話試問{{所羅門}}；跟隨她的人甚多。"
+                        val previewSampleText = if (isTc) {
+                            "起初，神創造天地。地是空虛混沌，淵面黑暗；神的靈運行在水面上。"
                         } else {
-                            "{{示巴女王}}听见{{所罗门}}的名声，就来到{{耶路撒冷}}，要用难解的话试问{{所罗门}}；跟随她的人甚多。"
-                        }
-                        val previewText = remember(
-                            sampleRich,
-                            settings.fontSizeSp,
-                            settings.showProperNameUnderline,
-                            selahColor,
-                            footnoteColor,
-                            verseNumColor
-                        ) {
-                            val body = RichScriptureParser.buildVerseAnnotatedString(
-                                rich = sampleRich,
-                                showProperNameUnderline = settings.showProperNameUnderline,
-                                selahColor = selahColor,
-                                footnoteColor = footnoteColor
-                            )
-                            buildAnnotatedString {
-                                withStyle(
-                                    SpanStyle(
-                                        fontSize = (settings.fontSizeSp * 0.62f).coerceIn(10f, 15f).sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = verseNumColor,
-                                        baselineShift = BaselineShift(0.28f)
-                                    )
-                                ) {
-                                    append("1")
-                                }
-                                append(" ")
-                                append(body)
-                            }
+                            "起初，神创造天地。地是空虚混沌，渊面黑暗；神的灵运行在水面上。"
                         }
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = previewText,
-                                fontSize = settings.fontSizeSp.sp,
-                                lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = previewPad, vertical = 14.dp)
-                            )
+                                    .padding(vertical = 14.dp)
+                            ) {
+                                Text(
+                                    text = "1",
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = verseNumColor,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .width((previewPad - 6.dp).coerceAtLeast(14.dp))
+                                        .padding(top = 2.dp),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.End
+                                )
+                                Text(
+                                    text = previewSampleText,
+                                    fontSize = settings.fontSizeSp.sp,
+                                    lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = previewPad)
+                                )
+                            }
                         }
 
                         // Font Size (14..30, step 1, no "sp" jargon)

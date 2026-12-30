@@ -61,7 +61,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.yzqb.chineseaudiobible.data.model.AppSettings
 import io.github.yzqb.chineseaudiobible.data.model.BookmarkItem
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
 import kotlinx.coroutines.launch
@@ -186,7 +188,7 @@ fun BookmarksScreen(
                     if (selectionMode) {
                         BookmarkRowCard(
                             item = item,
-                            isTc = isTc,
+                            settings = settings,
                             selectionMode = true,
                             isSelected = isSelected,
                             onClick = {
@@ -290,7 +292,7 @@ fun BookmarksScreen(
                             content = {
                                 BookmarkRowCard(
                                     item = item,
-                                    isTc = isTc,
+                                    settings = settings,
                                     selectionMode = false,
                                     isSelected = false,
                                     onClick = { onNavigateToVerse(item.bookId, item.chapter, item.verse) },
@@ -347,13 +349,14 @@ fun BookmarksScreen(
 @Composable
 private fun BookmarkRowCard(
     item: BookmarkItem,
-    isTc: Boolean,
+    settings: AppSettings,
     selectionMode: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isTc = settings.isTraditional
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = if (isSelected) {
@@ -390,7 +393,8 @@ private fun BookmarkRowCard(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = item.text(isTc),
-                    style = MaterialTheme.typography.bodyLarge,
+                    fontSize = settings.fontSizeSp.sp,
+                    lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
