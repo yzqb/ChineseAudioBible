@@ -930,47 +930,6 @@ fun ReaderScreen(
                         }
                     )
                 }
-
-                item(key = "chapter_footer") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = animatedStartMargin, end = animatedEndMargin)
-                            .padding(top = 20.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        if (prevChapterTarget != null) {
-                            FilledTonalButton(
-                                onClick = { viewModel.goToPreviousChapter(syncAudio = false) }
-                            ) {
-                                Icon(Icons.Rounded.SkipPrevious, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = prevChapterTarget.label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        } else {
-                            Spacer(Modifier.width(1.dp))
-                        }
-                        if (nextChapterTarget != null) {
-                            FilledTonalButton(
-                                onClick = { viewModel.goToNextChapter(syncAudio = false) }
-                            ) {
-                                Text(
-                                    text = nextChapterTarget.label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Icon(Icons.Rounded.SkipNext, contentDescription = null)
-                            }
-                        } else {
-                            Spacer(Modifier.width(1.dp))
-                        }
-                    }
-                }
                 }
                 }
 
