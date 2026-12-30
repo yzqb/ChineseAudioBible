@@ -3,7 +3,15 @@ package io.github.yzqb.chineseaudiobible.ui.settings
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +56,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -270,21 +279,29 @@ fun SettingsScreen(
                             )
                         }
 
-                        if (!supportsDynamicColor || !settings.useDynamicColor) {
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = if (isTc) "配色風格" else "配色风格",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            ExpressiveConnectedButtonGroup(
-                                options = listOf(
-                                    ColorPaletteStyle.STANDARD to (if (isTc) "預設" else "默认"),
-                                    ColorPaletteStyle.EYE_CARE to (if (isTc) "護眼" else "护眼")
-                                ),
-                                selected = settings.paletteStyle,
-                                onSelect = { viewModel.setPaletteStyle(it) }
-                            )
+                        AnimatedVisibility(
+                            visible = !supportsDynamicColor || !settings.useDynamicColor,
+                            enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                                fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                            exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+                        ) {
+                            Column {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = if (isTc) "配色風格" else "配色风格",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                ExpressiveConnectedButtonGroup(
+                                    options = listOf(
+                                        ColorPaletteStyle.STANDARD to (if (isTc) "預設" else "默认"),
+                                        ColorPaletteStyle.EYE_CARE to (if (isTc) "護眼" else "护眼")
+                                    ),
+                                    selected = settings.paletteStyle,
+                                    onSelect = { viewModel.setPaletteStyle(it) }
+                                )
+                            }
                         }
                     }
                 }
@@ -330,9 +347,22 @@ fun SettingsScreen(
                                 text = if (isTc) "排版預覽" else "排版预览",
                                 style = MaterialTheme.typography.titleMedium
                             )
-                            if (isTypographyModified) {
+                            AnimatedVisibility(
+                                visible = isTypographyModified,
+                                enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleIn(
+                                    initialScale = 0.88f,
+                                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                                ),
+                                exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(
+                                    targetScale = 0.88f,
+                                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                                )
+                            ) {
                                 TextButton(
-                                    onClick = { viewModel.resetTypographyDefaults() },
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        viewModel.resetTypographyDefaults()
+                                    },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                 ) {
                                     Text(if (isTc) "恢復預設" else "恢复默认")
@@ -360,7 +390,9 @@ fun SettingsScreen(
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateContentSize(MaterialTheme.motionScheme.fastSpatialSpec())
                         ) {
                             Box(
                                 modifier = Modifier
@@ -791,6 +823,7 @@ private fun SettingSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -798,7 +831,10 @@ private fun SettingSwitchRow(
             .toggleable(
                 value = checked,
                 role = Role.Switch,
-                onValueChange = onCheckedChange
+                onValueChange = { next ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCheckedChange(next)
+                }
             )
             .heightIn(min = 48.dp)
             .padding(vertical = 4.dp),
@@ -845,7 +881,11 @@ private fun AudioPackCard(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(
+            modifier = Modifier
+                .padding(16.dp)
+                .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -895,11 +935,17 @@ private fun AudioPackCard(
                         }
                     }
                     PackStatus.Verifying -> {
-                        Text(
-                            text = if (isTraditional) "校驗中…" else "校验中…",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LoadingIndicator(modifier = Modifier.size(28.dp))
+                            Text(
+                                text = if (isTraditional) "校驗中…" else "校验中…",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                     is PackStatus.NotInstalled, is PackStatus.Error -> {
                         val partial = when (status) {
@@ -931,36 +977,46 @@ private fun AudioPackCard(
                 }
             }
 
-            when (status) {
-                is PackStatus.Downloading -> {
-                    Spacer(Modifier.height(10.dp))
-                    LinearWavyProgressIndicator(
-                        progress = { status.progress },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    val mbDone = status.bytesDownloaded / (1024.0 * 1024.0)
-                    val mbTotal = status.totalBytes / (1024.0 * 1024.0)
-                    val speedMb = status.speedBytesPerSec / (1024.0 * 1024.0)
-                    Text(
-                        text = "%.1f / %.1f MB (%.1f MB/s)".format(mbDone, mbTotal, speedMb),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            AnimatedVisibility(
+                visible = status is PackStatus.Downloading || status is PackStatus.Verifying || status is PackStatus.Error,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    when (status) {
+                        is PackStatus.Downloading -> {
+                            Spacer(Modifier.height(10.dp))
+                            LinearWavyProgressIndicator(
+                                progress = { status.progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            val mbDone = status.bytesDownloaded / (1024.0 * 1024.0)
+                            val mbTotal = status.totalBytes / (1024.0 * 1024.0)
+                            val speedMb = status.speedBytesPerSec / (1024.0 * 1024.0)
+                            Text(
+                                text = "%.1f / %.1f MB (%.1f MB/s)".format(mbDone, mbTotal, speedMb),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        PackStatus.Verifying -> {
+                            Spacer(Modifier.height(10.dp))
+                            LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        is PackStatus.Error -> {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = status.message(isTraditional),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        else -> Unit
+                    }
                 }
-                PackStatus.Verifying -> {
-                    Spacer(Modifier.height(10.dp))
-                    LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-                is PackStatus.Error -> {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = status.message(isTraditional),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-                else -> Unit
             }
         }
     }

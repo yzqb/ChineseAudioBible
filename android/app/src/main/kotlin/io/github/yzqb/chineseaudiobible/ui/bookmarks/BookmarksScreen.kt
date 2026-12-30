@@ -1,8 +1,15 @@
 package io.github.yzqb.chineseaudiobible.ui.bookmarks
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -112,65 +119,75 @@ fun BookmarksScreen(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         snackbarHost = { SwipeableSnackbarHost(snackbarHostState) },
         topBar = {
-            if (selectionMode) {
-                TopAppBar(
-                    scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        IconButton(onClick = { exitSelectionMode() }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "取消")
-                        }
-                    },
-                    title = {
-                        Text(
-                            if (isTc) "已選 ${selectedIds.size} 項" else "已选 ${selectedIds.size} 项"
-                        )
-                    },
-                    actions = {
-                        IconButton(
-                            onClick = {
-                                selectedIds = if (selectedIds.size == bookmarks.size) {
-                                    emptySet()
-                                } else {
-                                    bookmarks.map { it.id }.toSet()
-                                }
+            val topBarFadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+            AnimatedContent(
+                targetState = selectionMode,
+                transitionSpec = {
+                    fadeIn(topBarFadeSpec) togetherWith fadeOut(topBarFadeSpec)
+                },
+                label = "bookmarks_topbar_mode"
+            ) { inSelectionMode ->
+                if (inSelectionMode) {
+                    TopAppBar(
+                        scrollBehavior = scrollBehavior,
+                        navigationIcon = {
+                            IconButton(onClick = { exitSelectionMode() }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "取消")
                             }
-                        ) {
-                            Icon(
-                                Icons.Rounded.SelectAll,
-                                contentDescription = if (isTc) "全選" else "全选"
+                        },
+                        title = {
+                            Text(
+                                if (isTc) "已選 ${selectedIds.size} 項" else "已选 ${selectedIds.size} 项"
                             )
-                        }
-                        IconButton(
-                            onClick = { if (selectedIds.isNotEmpty()) pendingBatchDelete = true },
-                            enabled = selectedIds.isNotEmpty()
-                        ) {
-                            Icon(
-                                Icons.Rounded.DeleteOutline,
-                                contentDescription = if (isTc) "批次刪除" else "批量删除"
-                            )
-                        }
-                    }
-                )
-            } else {
-                TopAppBar(
-                    scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
-                        }
-                    },
-                    title = { Text(if (isTc) "書籤" else "书签") },
-                    actions = {
-                        if (bookmarks.isNotEmpty()) {
-                            IconButton(onClick = { selectionMode = true }) {
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedIds = if (selectedIds.size == bookmarks.size) {
+                                        emptySet()
+                                    } else {
+                                        bookmarks.map { it.id }.toSet()
+                                    }
+                                }
+                            ) {
                                 Icon(
-                                    Icons.Rounded.Checklist,
-                                    contentDescription = if (isTc) "批次管理" else "批量管理"
+                                    Icons.Rounded.SelectAll,
+                                    contentDescription = if (isTc) "全選" else "全选"
+                                )
+                            }
+                            IconButton(
+                                onClick = { if (selectedIds.isNotEmpty()) pendingBatchDelete = true },
+                                enabled = selectedIds.isNotEmpty()
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = if (isTc) "批次刪除" else "批量删除"
                                 )
                             }
                         }
-                    }
-                )
+                    )
+                } else {
+                    TopAppBar(
+                        scrollBehavior = scrollBehavior,
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                            }
+                        },
+                        title = { Text(if (isTc) "書籤" else "书签") },
+                        actions = {
+                            if (bookmarks.isNotEmpty()) {
+                                IconButton(onClick = { selectionMode = true }) {
+                                    Icon(
+                                        Icons.Rounded.Checklist,
+                                        contentDescription = if (isTc) "批次管理" else "批量管理"
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -210,9 +227,11 @@ fun BookmarksScreen(
                             selectionMode = true,
                             isSelected = isSelected,
                             onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                             },
                             onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
                             },
                             modifier = Modifier.animateItem(
@@ -322,6 +341,7 @@ fun BookmarksScreen(
                                     isSelected = false,
                                     onClick = { onNavigateToVerse(item.bookId, item.chapter, item.verse) },
                                     onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         selectionMode = true
                                         selectedIds = setOf(item.id)
                                     }
@@ -370,7 +390,7 @@ fun BookmarksScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun BookmarkRowCard(
     item: BookmarkItem,
@@ -382,13 +402,18 @@ private fun BookmarkRowCard(
     modifier: Modifier = Modifier
 ) {
     val isTc = settings.isTraditional
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (isSelected) {
+    val cardColor by animateColorAsState(
+        targetValue = if (isSelected) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "bookmark_card_bg"
+    )
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = cardColor,
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
@@ -401,12 +426,20 @@ private fun BookmarkRowCard(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (selectionMode) {
-                Checkbox(
-                    checked = isSelected,
-                    onCheckedChange = { onClick() }
-                )
-                Spacer(Modifier.width(8.dp))
+            AnimatedVisibility(
+                visible = selectionMode,
+                enter = expandHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onClick() }
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(

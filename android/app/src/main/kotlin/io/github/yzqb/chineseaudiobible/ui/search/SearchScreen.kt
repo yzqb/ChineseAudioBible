@@ -1,6 +1,12 @@
 package io.github.yzqb.chineseaudiobible.ui.search
 
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +57,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -135,7 +142,17 @@ fun SearchScreen(
                 },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
-                    if (textFieldValue.text.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = textFieldValue.text.isNotEmpty(),
+                        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleIn(
+                            initialScale = 0.8f,
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                        ),
+                        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(
+                            targetScale = 0.8f,
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                        )
+                    ) {
                         IconButton(
                             onClick = {
                                 textFieldValue = TextFieldValue("")
@@ -167,15 +184,23 @@ fun SearchScreen(
                 onSelect = { viewModel.updateSearchFilter(it) }
             )
 
-            if (searchState.isSearching) {
+            AnimatedVisibility(
+                visible = searchState.isSearching,
+                enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+            ) {
                 LinearWavyProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 10.dp)
+                        .padding(top = 10.dp)
                 )
-            } else {
-                Spacer(Modifier.height(10.dp))
             }
+            Spacer(Modifier.height(10.dp))
+
+            val itemSpatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+            val itemEffectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
 
             if (searchState.query.isNotBlank() && !searchState.isSearching && searchState.results.isEmpty()) {
                 Box(
@@ -198,14 +223,19 @@ fun SearchScreen(
                         key = { "${it.bookId}_${it.chapter}_${it.verse}" }
                     ) { item ->
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            onClick = {
+                                keyboardController?.hide()
+                                onNavigateToVerse(item.bookId, item.chapter, item.verse)
+                            },
+                            shape = MaterialTheme.shapes.large,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    keyboardController?.hide()
-                                    onNavigateToVerse(item.bookId, item.chapter, item.verse)
-                                }
+                                .animateItem(
+                                    fadeInSpec = itemEffectsSpec,
+                                    placementSpec = itemSpatialSpec,
+                                    fadeOutSpec = itemEffectsSpec
+                                )
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Text(

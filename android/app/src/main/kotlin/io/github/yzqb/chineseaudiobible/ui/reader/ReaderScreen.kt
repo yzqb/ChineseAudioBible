@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -21,8 +22,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollFactory
@@ -46,6 +50,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -159,6 +164,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1481,6 +1487,7 @@ private fun FloatingAudioPlayerDock(
     val activePosMs = if (hasLoadedAudio) playback.positionMs else 0L
     val activeDurMs = if (hasLoadedAudio) playback.durationMs else 0L
     val canScrub = hasLoadedAudio
+    val haptic = LocalHapticFeedback.current
 
     var isScrubbing by remember { mutableStateOf(false) }
     var isScrubCancelled by remember { mutableStateOf(false) }
@@ -1750,7 +1757,12 @@ private fun FloatingAudioPlayerDock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                IconButton(onClick = onPrevChapter) {
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onPrevChapter()
+                    }
+                ) {
                     Icon(
                         Icons.Rounded.SkipPrevious,
                         contentDescription = "上一章",
@@ -1767,26 +1779,48 @@ private fun FloatingAudioPlayerDock(
                 )
 
                 Surface(
-                    onClick = onTogglePlay,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onTogglePlay()
+                    },
                     shape = RoundedCornerShape(playCorner),
                     color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(52.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (playback.isPlaying) {
-                                Icons.Rounded.Pause
-                            } else {
-                                Icons.Rounded.PlayArrow
+                        val iconEffects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+                        val iconSpatial = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+                        AnimatedContent(
+                            targetState = playback.isPlaying,
+                            transitionSpec = {
+                                (fadeIn(iconEffects) +
+                                    scaleIn(
+                                        initialScale = 0.72f,
+                                        animationSpec = iconSpatial
+                                    )) togetherWith
+                                    (fadeOut(iconEffects) +
+                                        scaleOut(
+                                            targetScale = 0.72f,
+                                            animationSpec = iconSpatial
+                                        ))
                             },
-                            contentDescription = if (playback.isPlaying) {
-                                if (isTraditional) "暫停" else "暂停"
-                            } else {
-                                "播放"
-                            },
-                            modifier = Modifier.size(30.dp)
-                        )
+                            label = "play_pause_icon"
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) {
+                                    Icons.Rounded.Pause
+                                } else {
+                                    Icons.Rounded.PlayArrow
+                                },
+                                contentDescription = if (playing) {
+                                    if (isTraditional) "暫停" else "暂停"
+                                } else {
+                                    "播放"
+                                },
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1798,7 +1832,12 @@ private fun FloatingAudioPlayerDock(
                     onClick = onSeekForward
                 )
 
-                    IconButton(onClick = onNextChapter) {
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onNextChapter()
+                        }
+                    ) {
                         Icon(
                             Icons.Rounded.SkipNext,
                             contentDescription = "下一章",
@@ -1811,6 +1850,7 @@ private fun FloatingAudioPlayerDock(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SeekStepButton(
     seconds: Int,
@@ -1819,6 +1859,11 @@ private fun SeekStepButton(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val kickRotation = remember { Animatable(0f) }
+    val fastSpatial = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+
     val presetIcon = when {
         !isForward && seconds == 5 -> Icons.Rounded.Replay5
         !isForward && seconds == 10 -> Icons.Rounded.Replay10
@@ -1831,12 +1876,24 @@ private fun SeekStepButton(
     } else {
         "快退 $seconds 秒"
     }
-    IconButton(onClick = onClick, enabled = enabled) {
+    IconButton(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            scope.launch {
+                kickRotation.snapTo(if (isForward) 26f else -26f)
+                kickRotation.animateTo(0f, animationSpec = fastSpatial)
+            }
+            onClick()
+        },
+        enabled = enabled
+    ) {
         if (presetIcon != null) {
             Icon(
                 imageVector = presetIcon,
                 contentDescription = stepDesc,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier
+                    .size(26.dp)
+                    .graphicsLayer { rotationZ = kickRotation.value }
             )
         } else {
             // Clean custom-seconds badge (e.g. 15s or user custom)
@@ -1844,7 +1901,9 @@ private fun SeekStepButton(
                 Icon(
                     imageVector = if (isForward) Icons.Rounded.Update else Icons.Rounded.Replay,
                     contentDescription = stepDesc,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier
+                        .size(28.dp)
+                        .graphicsLayer { rotationZ = kickRotation.value }
                 )
                 Text(
                     text = "$seconds",
@@ -1865,6 +1924,7 @@ private fun SpeedControlSheet(
     onSetSpeed: (Float) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     val row1 = listOf(0.5f, 0.75f, 1.0f)
     val row2 = listOf(1.25f, 1.5f, 2.0f)
 
@@ -1888,7 +1948,10 @@ private fun SpeedControlSheet(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 FilledTonalIconButton(
-                    onClick = { onSetSpeed((currentSpeed - 0.1f).coerceAtLeast(0.5f)) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSetSpeed((currentSpeed - 0.1f).coerceAtLeast(0.5f))
+                    },
                     enabled = currentSpeed > 0.51f
                 ) {
                     Icon(Icons.Rounded.Remove, contentDescription = if (isTraditional) "減速" else "减速")
@@ -1902,7 +1965,10 @@ private fun SpeedControlSheet(
                 )
 
                 FilledTonalIconButton(
-                    onClick = { onSetSpeed((currentSpeed + 0.1f).coerceAtMost(2.0f)) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSetSpeed((currentSpeed + 0.1f).coerceAtMost(2.0f))
+                    },
                     enabled = currentSpeed < 1.99f
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = "加速")
@@ -1924,9 +1990,13 @@ private fun SpeedControlSheet(
             }
             Slider(
                 state = speedSliderState,
-                onValueChange = {
-                    speedSliderState.value = it
-                    onSetSpeed(it)
+                onValueChange = { raw ->
+                    val snapped = (round(raw * 20f) / 20f).coerceIn(0.5f, 2.0f)
+                    speedSliderState.value = snapped
+                    if (abs(snapped - currentSpeed) >= 0.04f) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSetSpeed(snapped)
+                    }
                 }
             )
 
@@ -1937,10 +2007,13 @@ private fun SpeedControlSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     row.forEach { spd ->
-                        val selected = kotlin.math.abs(currentSpeed - spd) < 0.03f
+                        val selected = abs(currentSpeed - spd) < 0.03f
                         FilterChip(
                             selected = selected,
-                            onClick = { onSetSpeed(spd) },
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSetSpeed(spd)
+                            },
                             label = {
                                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                     Text("${trimSpeed(spd)}x", maxLines = 1)
@@ -1956,7 +2029,7 @@ private fun SpeedControlSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SleepTimerSheet(
     sleepMode: SleepTimerMode,
@@ -2027,7 +2100,29 @@ private fun SleepTimerSheet(
             }
         }
 
-        if (!showCustomPicker) {
+        val sleepSlideSpec = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
+        val sleepFadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+        AnimatedContent(
+            targetState = showCustomPicker,
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
+            transitionSpec = {
+                if (targetState) {
+                    (slideInHorizontally(sleepSlideSpec) { it / 5 } +
+                        fadeIn(sleepFadeSpec)) togetherWith
+                        (slideOutHorizontally(sleepSlideSpec) { -it / 5 } +
+                            fadeOut(sleepFadeSpec))
+                } else {
+                    (slideInHorizontally(sleepSlideSpec) { -it / 5 } +
+                        fadeIn(sleepFadeSpec)) togetherWith
+                        (slideOutHorizontally(sleepSlideSpec) { it / 5 } +
+                            fadeOut(sleepFadeSpec))
+                }
+            },
+            label = "sleep_sheet_page"
+        ) { inCustomPicker ->
+        if (!inCustomPicker) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2136,13 +2231,27 @@ private fun SleepTimerSheet(
                     .padding(bottom = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = if (isTraditional) "自訂睡眠定時" else "自定义睡眠定时",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.align(Alignment.Start)
-                )
-                Spacer(Modifier.height(18.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { showCustomPicker = false },
+                        modifier = Modifier.offset(x = (-12).dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "返回"
+                        )
+                    }
+                    Text(
+                        text = if (isTraditional) "自訂睡眠定時" else "自定义睡眠定时",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.offset(x = (-8).dp)
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
 
                 Text(
                     text = formatMinutesLabel(customMinutes, isTraditional),
@@ -2247,15 +2356,17 @@ private fun SleepTimerSheet(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = { showCustomPicker = false }) {
-                        Text("返回")
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Button(onClick = { onSelectMode(SleepTimerMode.Minutes(customMinutes)) }) {
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectMode(SleepTimerMode.Minutes(customMinutes))
+                        }
+                    ) {
                         Text(if (isTraditional) "確定" else "确定")
                     }
                 }
             }
+        }
         }
     }
 }
@@ -2272,7 +2383,7 @@ private fun formatMinutesLabel(totalMinutes: Int, isTraditional: Boolean): Strin
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun BookChapterPickerSheet(
     books: List<Book>,
@@ -2341,7 +2452,30 @@ private fun BookChapterPickerSheet(
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp)
         ) {
-            if (pickedBook == null) {
+            val pickerSlideSpec = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
+            val pickerFadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+            AnimatedContent(
+                targetState = pickedBook,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                transitionSpec = {
+                    if (targetState != null) {
+                        (slideInHorizontally(pickerSlideSpec) { it / 5 } +
+                            fadeIn(pickerFadeSpec)) togetherWith
+                            (slideOutHorizontally(pickerSlideSpec) { -it / 5 } +
+                                fadeOut(pickerFadeSpec))
+                    } else {
+                        (slideInHorizontally(pickerSlideSpec) { -it / 5 } +
+                            fadeIn(pickerFadeSpec)) togetherWith
+                            (slideOutHorizontally(pickerSlideSpec) { it / 5 } +
+                                fadeOut(pickerFadeSpec))
+                    }
+                },
+                label = "book_chapter_picker_page"
+            ) { currentPickedBook ->
+            if (currentPickedBook == null) {
+                Column(modifier = Modifier.fillMaxSize()) {
                 ExpressiveConnectedButtonGroup(
                     options = Testament.entries.map { it to it.label(isTraditional) },
                     selected = selectedTestament,
@@ -2399,12 +2533,12 @@ private fun BookChapterPickerSheet(
                         }
                     }
                 }
+                }
             } else {
-                val b = pickedBook!!
+                val b = currentPickedBook
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
+                        .fillMaxSize()
                         .graphicsLayer {
                             val p = pickerBackProgress.value.coerceIn(0f, 1f)
                             val dir = if (pickerBackEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
@@ -2417,17 +2551,25 @@ private fun BookChapterPickerSheet(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        IconButton(
+                            onClick = { pickedBook = null },
+                            modifier = Modifier.offset(x = (-12).dp)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "返回"
+                            )
+                        }
                         Text(
                             text = b.name(isTraditional),
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.offset(x = (-8).dp)
                         )
-                        TextButton(onClick = { pickedBook = null }) {
-                            Text("返回")
-                        }
                     }
                     Spacer(Modifier.height(8.dp))
                     LazyVerticalGrid(
@@ -2465,6 +2607,7 @@ private fun BookChapterPickerSheet(
                         }
                     }
                 }
+            }
             }
         }
     }
