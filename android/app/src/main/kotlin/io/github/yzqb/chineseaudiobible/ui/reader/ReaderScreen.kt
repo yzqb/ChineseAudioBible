@@ -59,6 +59,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -175,6 +176,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.yzqb.chineseaudiobible.audio.AudioLoadFailureReason
 import io.github.yzqb.chineseaudiobible.audio.PackStatus
 import io.github.yzqb.chineseaudiobible.data.model.AppSettings
+import io.github.yzqb.chineseaudiobible.data.model.BibleDivision
 import io.github.yzqb.chineseaudiobible.data.model.Book
 import io.github.yzqb.chineseaudiobible.data.model.PageMarginSize
 import io.github.yzqb.chineseaudiobible.data.model.Testament
@@ -1041,16 +1043,13 @@ fun ReaderScreen(
         )
     }
 
-    // Independent Sleep Timer Sheet
+    // Independent Sleep Timer Sheet (stays open on selection just like SpeedControlSheet)
     if (showSleepSheet) {
         SleepTimerSheet(
             sleepMode = playback.sleepMode,
             sleepRemainingMs = playback.sleepRemainingMs,
             isTraditional = isTc,
-            onSelectMode = { mode ->
-                viewModel.setSleepTimer(mode)
-                showSleepSheet = false
-            },
+            onSelectMode = { mode -> viewModel.setSleepTimer(mode) },
             onDismiss = { showSleepSheet = false }
         )
     }
@@ -2045,21 +2044,22 @@ private fun SleepTimerSheet(
     val haptic = LocalHapticFeedback.current
     var showCustomPicker by remember { mutableStateOf(false) }
     val initialCustom = if (sleepMode is SleepTimerMode.Minutes) {
-        sleepMode.minutes.coerceIn(5, 180)
+        sleepMode.minutes.coerceIn(1, 180)
     } else {
         45
     }
     var customMinutes by remember { mutableIntStateOf(initialCustom) }
+    var lastDragHapticMs by remember { mutableLongStateOf(0L) }
     val customSliderState = remember {
         SliderState(
             value = initialCustom.toFloat(),
-            steps = 34, // 5..180 in 5-min increments
-            trackRange = 5f..180f
+            steps = 0, // Continuous clean track; snapped to 1-min precision in onValueChange
+            trackRange = 1f..180f
         )
     }
     LaunchedEffect(customMinutes) {
         if (!customSliderState.isDragging) {
-            customSliderState.value = customMinutes.toFloat().coerceIn(5f, 180f)
+            customSliderState.value = customMinutes.toFloat().coerceIn(1f, 180f)
         }
     }
 
@@ -2317,34 +2317,38 @@ private fun SleepTimerSheet(
                 ) {
                     FilledTonalIconButton(
                         onClick = {
-                            val next = (customMinutes - 5).coerceAtLeast(5)
+                            val next = (customMinutes - 1).coerceAtLeast(1)
                             if (next != customMinutes) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 customMinutes = next
                             }
                         },
-                        enabled = customMinutes > 5
+                        enabled = customMinutes > 1
                     ) {
                         Icon(
                             Icons.Rounded.Remove,
-                            contentDescription = if (isTraditional) "減少 5 分鐘" else "减少 5 分钟"
+                            contentDescription = if (isTraditional) "減少 1 分鐘" else "减少 1 分钟"
                         )
                     }
                     Slider(
                         state = customSliderState,
                         onValueChange = { raw ->
-                            val snapped = (round(raw / 5f).roundToInt() * 5).coerceIn(5, 180)
-                            customSliderState.value = snapped.toFloat()
+                            val snapped = raw.roundToInt().coerceIn(1, 180)
+                            customSliderState.value = raw.coerceIn(1f, 180f)
                             if (snapped != customMinutes) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 customMinutes = snapped
+                                val now = System.currentTimeMillis()
+                                if (now - lastDragHapticMs >= 45L) {
+                                    lastDragHapticMs = now
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
                             }
                         },
                         modifier = Modifier.weight(1f)
                     )
                     FilledTonalIconButton(
                         onClick = {
-                            val next = (customMinutes + 5).coerceAtMost(180)
+                            val next = (customMinutes + 1).coerceAtMost(180)
                             if (next != customMinutes) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 customMinutes = next
@@ -2354,27 +2358,7 @@ private fun SleepTimerSheet(
                     ) {
                         Icon(
                             Icons.Rounded.Add,
-                            contentDescription = if (isTraditional) "增加 5 分鐘" else "增加 5 分钟"
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                val quickMins = listOf(10, 20, 90, 150)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    quickMins.forEach { m ->
-                        ExpressiveSheetOptionTile(
-                            label = if (isTraditional) "$m 分" else "$m 分",
-                            isSelected = customMinutes == m,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                customMinutes = m
-                            },
-                            height = 42.dp,
-                            modifier = Modifier.weight(1f)
+                            contentDescription = if (isTraditional) "增加 1 分鐘" else "增加 1 分钟"
                         )
                     }
                 }
@@ -2389,6 +2373,7 @@ private fun SleepTimerSheet(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelectMode(SleepTimerMode.Minutes(customMinutes))
+                            showCustomPicker = false
                         }
                     ) {
                         Text(if (isTraditional) "確定" else "确定")
@@ -2512,8 +2497,14 @@ private fun BookChapterPickerSheet(
                 )
                 Spacer(Modifier.height(12.dp))
 
-                val filtered = remember(books, selectedTestament) {
-                    books.filter { it.testament == selectedTestament }
+                val groupedDivisions = remember(books, selectedTestament) {
+                    val byId = books.associateBy { it.id }
+                    BibleDivision.entries
+                        .filter { it.testament == selectedTestament }
+                        .mapNotNull { div ->
+                            val divBooks = div.bookIds.mapNotNull { byId[it] }
+                            if (divBooks.isEmpty()) null else div to divBooks
+                        }
                 }
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 104.dp),
@@ -2521,43 +2512,61 @@ private fun BookChapterPickerSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    items(filtered, key = { it.id }) { book ->
-                        val isCurrent = book.id == currentBookId
-                        Surface(
-                            onClick = {
-                                if (book.chapterCount == 1) {
-                                    onSelect(book.id, 1)
-                                } else {
-                                    pickedBook = book
-                                }
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (isCurrent) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            }
+                    groupedDivisions.forEachIndexed { divIdx, (division, divBooks) ->
+                        item(
+                            key = "div_${division.name}",
+                            span = { GridItemSpan(maxLineSpan) }
                         ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = book.abbr(isTraditional),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isCurrent) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
+                            Text(
+                                text = division.label(isTraditional),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(
+                                    start = 4.dp,
+                                    top = if (divIdx == 0) 2.dp else 10.dp,
+                                    bottom = 2.dp
+                                )
+                            )
+                        }
+                        items(divBooks, key = { it.id }) { book ->
+                            val isCurrent = book.id == currentBookId
+                            Surface(
+                                onClick = {
+                                    if (book.chapterCount == 1) {
+                                        onSelect(book.id, 1)
                                     } else {
-                                        MaterialTheme.colorScheme.primary
+                                        pickedBook = book
                                     }
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = book.name(isTraditional),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isCurrent) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = book.abbr(isTraditional),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isCurrent) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = book.name(isTraditional),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }

@@ -216,7 +216,7 @@ class BibleDatabase(private val context: Context) {
         }
 
         val filterBookmarksInSql = bookmarkedKeys != null && bookmarkedKeys.size <= 400
-        if (filterBookmarksInSql && bookmarkedKeys != null) {
+        if (filterBookmarksInSql) {
             val placeholders = bookmarkedKeys.joinToString(",") { "?" }
             whereClauses.add("(v.book_id * 1000000 + v.chapter * 1000 + v.verse) IN ($placeholders)")
             bookmarkedKeys.forEach { baseArgs.add(it.toString()) }
