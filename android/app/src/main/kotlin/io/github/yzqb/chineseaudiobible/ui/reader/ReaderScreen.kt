@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
@@ -22,6 +23,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
@@ -94,7 +96,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -134,6 +135,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -178,9 +183,12 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.round
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @OptIn(
     ExperimentalMaterial3Api::class,
@@ -283,6 +291,7 @@ fun ReaderScreen(
     val chapterEntranceOffset = remember { Animatable(0f) }
     val chapterEntranceAlpha = remember { Animatable(1f) }
     val slideDistancePx = with(density) { 36.dp.toPx() }
+    val defaultSpatialFloat = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val fastSpatialFloat = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
     val fastEffectsFloat = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
@@ -747,10 +756,7 @@ fun ReaderScreen(
                                     pullReboundJob = scope.launch {
                                         Animatable(finalVisual).animateTo(
                                             targetValue = 0f,
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            )
+                                            animationSpec = defaultSpatialFloat
                                         ) {
                                             pullOffsetPx = value
                                         }
@@ -962,11 +968,11 @@ fun ReaderScreen(
                 }
                 }
 
-                // Embedded top pull-to-previous-chapter gap indicator (zero overlap with scripture)
+                // Material 3 Expressive floating pull-to-previous-chapter pill (pure background, zero overlap)
                 if (pullOffsetPx > 1f && prevChapterTarget != null) {
                     val gapHeightDp = with(density) { pullOffsetPx.toDp() }
                     val progress = (pullOffsetPx / triggerVisualPx).coerceIn(0f, 1f)
-                    PullChapterGapIndicator(
+                    ExpressivePullChapterIndicator(
                         target = prevChapterTarget,
                         isTop = true,
                         progress = progress,
@@ -979,7 +985,7 @@ fun ReaderScreen(
                     )
                 }
 
-                // Embedded bottom pull-to-next-chapter gap indicator (sits cleanly above player dock, below shifted footer)
+                // Material 3 Expressive floating pull-to-next-chapter pill (pure background above player dock)
                 if (pullOffsetPx < -1f && nextChapterTarget != null) {
                     val absPull = -pullOffsetPx
                     val gapHeightDp = with(density) { absPull.toDp() }
@@ -987,7 +993,7 @@ fun ReaderScreen(
                     val dockClearanceDp = with(density) {
                         if (isPlayerDockVisible) playerDockHeightPx.toDp() + 10.dp else 16.dp
                     }
-                    PullChapterGapIndicator(
+                    ExpressivePullChapterIndicator(
                         target = nextChapterTarget,
                         isTop = false,
                         progress = progress,
@@ -1017,9 +1023,6 @@ fun ReaderScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .onGloballyPositioned { coords ->
-                        playerDockHeightPx = coords.size.height
-                    }
             ) {
                 FloatingAudioPlayerDock(
                     playback = playback,
@@ -1028,6 +1031,7 @@ fun ReaderScreen(
                     isTraditional = isTc,
                     showJumpToActive = (isPlayingCurrentChapter && activeVerseTargetIndex != null && !isActiveVerseVisible) ||
                         (playback.playingBookId != null && !isPlayingCurrentChapter),
+                    onDockHeightChanged = { playerDockHeightPx = it },
                     onJumpToActive = {
                         autoScrollPausedByDrag = false
                         if (isPlayingCurrentChapter) {
@@ -1462,6 +1466,7 @@ private fun FloatingAudioPlayerDock(
     isPlayingCurrentChapter: Boolean,
     isTraditional: Boolean,
     showJumpToActive: Boolean,
+    onDockHeightChanged: (Int) -> Unit = {},
     onJumpToActive: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onPrevChapter: () -> Unit,
@@ -1489,26 +1494,115 @@ private fun FloatingAudioPlayerDock(
         label = "play_morph"
     )
 
-    Surface(
+    val scrubPillBg by animateColorAsState(
+        targetValue = if (isScrubCancelled) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "scrub_pill_bg"
+    )
+
+    Column(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 6.dp,
-        shadowElevation = 6.dp
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+        // Two-stage M3 Expressive floating pill above player dock:
+        // Stage 1 (scrubbing): live target timestamp + "↑ 上滑取消"
+        // Stage 2 (dragged up > 56dp): morphs smoothly to errorContainer "✕ 松开取消"
+        AnimatedVisibility(
+            visible = isScrubbing,
+            enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                scaleIn(
+                    initialScale = 0.88f,
+                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                ) +
+                slideInVertically(
+                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                ) { it / 2 },
+            exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                scaleOut(
+                    targetScale = 0.88f,
+                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                ) +
+                slideOutVertically(
+                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                ) { it / 2 }
         ) {
-            // Row 1: Timeline on left; compact "回到朗读" pill centered in blank space; Speed & Timer pills on right
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                shape = CircleShape,
+                color = scrubPillBg,
+                tonalElevation = 6.dp,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .padding(bottom = 12.dp)
+                    .animateContentSize(MaterialTheme.motionScheme.fastSpatialSpec())
             ) {
                 Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isScrubCancelled) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (isTraditional) "放開取消" else "松开取消",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    } else {
+                        Text(
+                            text = formatDurationMs(scrubPreviewMs),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "·",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        )
+                        Icon(
+                            Icons.Rounded.ArrowUpward,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "上滑取消",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { coords -> onDockHeightChanged(coords.size.height) },
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                // Row 1: Timeline on left; compact "回到播放位置" pill centered in blank space; Speed & Timer pills on right
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "${formatDurationMs(displayedPosMs)} / ${formatDurationMs(activeDurMs)}",
@@ -1520,20 +1614,6 @@ private fun FloatingAudioPlayerDock(
                         },
                         fontWeight = if (isScrubbing && !isScrubCancelled) FontWeight.SemiBold else FontWeight.Normal
                     )
-                    if (isScrubbing && isScrubCancelled) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.errorContainer
-                        ) {
-                            Text(
-                                text = if (isTraditional) "放開取消" else "松手取消",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
 
                 Box(
                     modifier = Modifier.weight(1f),
@@ -1718,12 +1798,13 @@ private fun FloatingAudioPlayerDock(
                     onClick = onSeekForward
                 )
 
-                IconButton(onClick = onNextChapter) {
-                    Icon(
-                        Icons.Rounded.SkipNext,
-                        contentDescription = "下一章",
-                        modifier = Modifier.size(26.dp)
-                    )
+                    IconButton(onClick = onNextChapter) {
+                        Icon(
+                            Icons.Rounded.SkipNext,
+                            contentDescription = "下一章",
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
                 }
             }
         }
@@ -2403,7 +2484,7 @@ private fun formatDurationMs(ms: Long): String {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PullChapterGapIndicator(
+private fun ExpressivePullChapterIndicator(
     target: AdjacentChapterTarget,
     isTop: Boolean,
     progress: Float,
@@ -2412,23 +2493,32 @@ private fun PullChapterGapIndicator(
     gapHeightDp: Dp,
     modifier: Modifier = Modifier
 ) {
-    val badgeBg by animateColorAsState(
+    val pillBg by animateColorAsState(
         targetValue = if (isReady) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
         },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "pull_badge_bg"
+        label = "m3e_pull_pill_bg"
+    )
+    val badgeBg by animateColorAsState(
+        targetValue = if (isReady) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "m3e_pull_badge_bg"
     )
     val badgeFg by animateColorAsState(
         targetValue = if (isReady) {
-            MaterialTheme.colorScheme.onPrimaryContainer
+            MaterialTheme.colorScheme.onPrimary
         } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+            MaterialTheme.colorScheme.onSecondaryContainer
         },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "pull_badge_fg"
+        label = "m3e_pull_badge_fg"
     )
     val hintColor by animateColorAsState(
         targetValue = if (isReady) {
@@ -2437,134 +2527,190 @@ private fun PullChapterGapIndicator(
             MaterialTheme.colorScheme.onSurfaceVariant
         },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "pull_hint_color"
+        label = "m3e_pull_hint_color"
     )
     val titleColor by animateColorAsState(
         targetValue = if (isReady) {
-            MaterialTheme.colorScheme.onSurface
+            MaterialTheme.colorScheme.onPrimaryContainer
         } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+            MaterialTheme.colorScheme.onSurface
         },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "pull_title_color"
+        label = "m3e_pull_title_color"
     )
     val arrowRotation by animateFloatAsState(
         targetValue = if (isReady) 180f else 0f,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "pull_arrow_rot"
+        label = "m3e_pull_arrow_rot"
     )
-    val badgeScale by animateFloatAsState(
-        targetValue = if (isReady) 1.06f else (0.90f + 0.10f * progress),
+    val cookieMorph by animateFloatAsState(
+        targetValue = if (isReady) 1f else (progress * 0.35f),
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "pull_badge_scale"
+        label = "m3e_pull_cookie_morph"
+    )
+    val cookieRotationDeg by animateFloatAsState(
+        targetValue = if (isReady) 20f else (progress * 14f),
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "m3e_pull_cookie_rot"
+    )
+    val ringAlpha by animateFloatAsState(
+        targetValue = if (isReady) 0f else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "m3e_pull_ring_alpha"
+    )
+    val pillScale by animateFloatAsState(
+        targetValue = if (isReady) 1.03f else (0.86f + 0.14f * progress),
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "m3e_pull_pill_scale"
     )
 
-    val revealAlpha = ((gapHeightDp.value - 8f) / 28f).coerceIn(0f, 1f)
+    val revealAlpha = ((gapHeightDp.value - 6f) / 26f).coerceIn(0f, 1f)
+    val ringTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f * ringAlpha)
+    val ringProgressColor = MaterialTheme.colorScheme.primary.copy(alpha = ringAlpha)
+    val cookiePath = remember { Path() }
 
     Box(
         modifier = modifier
-            .height(gapHeightDp)
-            .clipToBounds()
-            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.85f * revealAlpha)),
+            .height(gapHeightDp.coerceAtLeast(1.dp))
+            .clipToBounds(),
         contentAlignment = Alignment.Center
     ) {
-        if (isTop) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * revealAlpha),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 24.dp)
-            )
-        } else {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f * revealAlpha),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 24.dp)
-            )
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+        Surface(
+            shape = CircleShape,
+            color = pillBg,
+            tonalElevation = 4.dp,
+            shadowElevation = 4.dp,
             modifier = Modifier
-                .padding(horizontal = 24.dp)
-                .graphicsLayer { alpha = revealAlpha }
+                .padding(horizontal = 20.dp)
+                .graphicsLayer {
+                    alpha = revealAlpha
+                    scaleX = pillScale
+                    scaleY = pillScale
+                }
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(34.dp)
-                    .graphicsLayer {
-                        scaleX = badgeScale
-                        scaleY = badgeScale
-                    }
-                    .clip(CircleShape)
-                    .background(badgeBg)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(
+                    start = 8.dp,
+                    end = 18.dp,
+                    top = if (target.isCrossBook) 7.dp else 6.dp,
+                    bottom = if (target.isCrossBook) 7.dp else 6.dp
+                )
             ) {
-                Icon(
-                    imageVector = if (isTop) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
-                    contentDescription = null,
-                    tint = badgeFg,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .graphicsLayer { rotationZ = arrowRotation }
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            if (!target.isCrossBook) {
-                val singleLineText = if (isTop) {
-                    if (isReady) {
-                        if (isTraditional) "放開返回${target.label}" else "松开返回${target.label}"
-                    } else {
-                        if (isTraditional) "繼續下拉返回${target.label}" else "继续下拉返回${target.label}"
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val strokePx = 2.4.dp.toPx()
+
+                        if (ringAlpha > 0.01f) {
+                            val arcRadius = (size.minDimension - strokePx) / 2f
+                            val arcTopLeft = Offset(cx - arcRadius, cy - arcRadius)
+                            val arcSize = Size(arcRadius * 2f, arcRadius * 2f)
+                            drawArc(
+                                color = ringTrackColor,
+                                startAngle = -90f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = arcTopLeft,
+                                size = arcSize,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            )
+                            drawArc(
+                                color = ringProgressColor,
+                                startAngle = -90f,
+                                sweepAngle = 360f * progress,
+                                useCenter = false,
+                                topLeft = arcTopLeft,
+                                size = arcSize,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            )
+                        }
+
+                        // Material 3 Expressive Circle -> 9-sided Cookie shape morph
+                        val baseRadius = (13.2.dp + (4.0.dp * cookieMorph)).toPx()
+                        val amp = 0.145f * cookieMorph
+                        val rotRad = (cookieRotationDeg * PI / 180.0)
+                        val steps = 90
+                        cookiePath.reset()
+                        for (i in 0 until steps) {
+                            val theta = (2.0 * PI * i / steps) + rotRad
+                            val r = baseRadius * (1.0 + amp * cos(9.0 * theta)).toFloat()
+                            val px = cx + r * cos(theta).toFloat()
+                            val py = cy + r * sin(theta).toFloat()
+                            if (i == 0) cookiePath.moveTo(px, py) else cookiePath.lineTo(px, py)
+                        }
+                        cookiePath.close()
+                        drawPath(path = cookiePath, color = badgeBg)
                     }
-                } else {
-                    if (isReady) {
-                        if (isTraditional) "放開進入${target.label}" else "松开进入${target.label}"
-                    } else {
-                        if (isTraditional) "繼續上拉進入${target.label}" else "继续上拉进入${target.label}"
-                    }
-                }
-                Text(
-                    text = singleLineText,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = if (isReady) FontWeight.SemiBold else FontWeight.Medium,
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            } else {
-                val actionHint = if (isTop) {
-                    if (isReady) {
-                        if (isTraditional) "放開返回" else "松开返回"
-                    } else {
-                        if (isTraditional) "繼續下拉返回" else "继续下拉返回"
-                    }
-                } else {
-                    if (isReady) {
-                        if (isTraditional) "放開進入" else "松开进入"
-                    } else {
-                        if (isTraditional) "繼續上拉進入" else "继续上拉进入"
-                    }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
-                        text = actionHint,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = hintColor,
-                        maxLines = 1
+
+                    Icon(
+                        imageVector = if (isTop) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
+                        contentDescription = null,
+                        tint = badgeFg,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer { rotationZ = arrowRotation }
                     )
+                }
+
+                Spacer(Modifier.width(10.dp))
+
+                if (!target.isCrossBook) {
+                    val singleLineText = if (isTop) {
+                        if (isReady) {
+                            if (isTraditional) "放開返回${target.label}" else "松开返回${target.label}"
+                        } else {
+                            if (isTraditional) "繼續下拉返回${target.label}" else "继续下拉返回${target.label}"
+                        }
+                    } else {
+                        if (isReady) {
+                            if (isTraditional) "放開進入${target.label}" else "松开进入${target.label}"
+                        } else {
+                            if (isTraditional) "繼續上拉進入${target.label}" else "继续上拉进入${target.label}"
+                        }
+                    }
                     Text(
-                        text = target.label,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = titleColor,
+                        text = singleLineText,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isReady) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isReady) titleColor else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                } else {
+                    val actionHint = if (isTop) {
+                        if (isReady) {
+                            if (isTraditional) "放開返回" else "松开返回"
+                        } else {
+                            if (isTraditional) "繼續下拉返回" else "继续下拉返回"
+                        }
+                    } else {
+                        if (isReady) {
+                            if (isTraditional) "放開進入" else "松开进入"
+                        } else {
+                            if (isTraditional) "繼續上拉進入" else "继续上拉进入"
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = actionHint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = hintColor,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = target.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = titleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
