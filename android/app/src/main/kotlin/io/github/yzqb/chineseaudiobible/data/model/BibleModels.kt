@@ -1,0 +1,134 @@
+package io.github.yzqb.chineseaudiobible.data.model
+
+enum class Testament(val code: String) {
+    OT("OT"),
+    NT("NT");
+
+    fun label(isTraditional: Boolean): String = when (this) {
+        OT -> if (isTraditional) "舊約" else "旧约"
+        NT -> if (isTraditional) "新約" else "新约"
+    }
+}
+
+enum class AppThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
+enum class ColorPaletteStyle {
+    STANDARD,
+    EYE_CARE
+}
+
+enum class AudioDownloadSource {
+    GITHUB,
+    GH_PROXY
+}
+
+data class Book(
+    val id: Int,
+    val code: String,
+    val testament: Testament,
+    val nameSc: String,
+    val nameTc: String,
+    val abbrSc: String,
+    val abbrTc: String,
+    val chapterCount: Int
+) {
+    fun name(isTraditional: Boolean): String = if (isTraditional) nameTc else nameSc
+    fun abbr(isTraditional: Boolean): String = if (isTraditional) abbrTc else abbrSc
+}
+
+data class ChapterInfo(
+    val id: Int,
+    val bookId: Int,
+    val chapter: Int,
+    val audioFile: String,
+    val durationMs: Long,
+    val verseCount: Int,
+    val superscriptionSc: String?,
+    val superscriptionTc: String?,
+    val superscriptionStartMs: Long?,
+    val superscriptionEndMs: Long?,
+    val sectionHeaderSc: String?,
+    val sectionHeaderTc: String?
+) {
+    fun superscription(isTraditional: Boolean): String? = if (isTraditional) superscriptionTc else superscriptionSc
+    fun sectionHeader(isTraditional: Boolean): String? = if (isTraditional) sectionHeaderTc else sectionHeaderSc
+}
+
+data class Verse(
+    val id: Int,
+    val bookId: Int,
+    val chapter: Int,
+    val verse: Int,
+    val textSc: String,
+    val textTc: String,
+    val richSc: String,
+    val richTc: String,
+    val isParagraphStart: Boolean,
+    val isPoetry: Boolean,
+    val stanzaBreakBefore: Boolean,
+    val crossRefSc: String?,
+    val crossRefTc: String?,
+    val speakerSc: String?,
+    val speakerTc: String?,
+    val footnotesSc: List<String>,
+    val footnotesTc: List<String>,
+    val startMs: Long,
+    val endMs: Long
+) {
+    fun text(isTraditional: Boolean): String = if (isTraditional) textTc else textSc
+    fun rich(isTraditional: Boolean): String = if (isTraditional) richTc else richSc
+    fun crossRef(isTraditional: Boolean): String? = if (isTraditional) crossRefTc else crossRefSc
+    fun speaker(isTraditional: Boolean): String? = if (isTraditional) speakerTc else speakerSc
+    fun footnotes(isTraditional: Boolean): List<String> = if (isTraditional) footnotesTc else footnotesSc
+}
+
+data class BookmarkItem(
+    val id: Long,
+    val bookId: Int,
+    val chapter: Int,
+    val verse: Int,
+    val createdAt: Long,
+    val bookNameSc: String = "",
+    val bookNameTc: String = "",
+    val textSc: String = "",
+    val textTc: String = ""
+) {
+    fun bookName(isTraditional: Boolean): String = if (isTraditional) bookNameTc else bookNameSc
+    fun text(isTraditional: Boolean): String = if (isTraditional) textTc else textSc
+}
+
+data class SearchResult(
+    val bookId: Int,
+    val chapter: Int,
+    val verse: Int,
+    val bookNameSc: String,
+    val bookNameTc: String,
+    val textSc: String,
+    val textTc: String
+) {
+    fun bookName(isTraditional: Boolean): String = if (isTraditional) bookNameTc else bookNameSc
+    fun text(isTraditional: Boolean): String = if (isTraditional) textTc else textSc
+}
+
+data class AppSettings(
+    val isTraditional: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val useDynamicColor: Boolean = true,
+    val paletteStyle: ColorPaletteStyle = ColorPaletteStyle.STANDARD,
+    val audioSource: AudioDownloadSource = AudioDownloadSource.GITHUB,
+    val fontSizeSp: Float = 19f,
+    val lineHeightMultiplier: Float = 1.65f,
+    val showProperNameUnderline: Boolean = true,
+    val showCrossRefs: Boolean = true,
+    val playbackSpeed: Float = 1.0f,
+    val autoContinueNextChapter: Boolean = true,
+    val autoScrollToActiveVerse: Boolean = true,
+    val lastBookId: Int = 1,
+    val lastChapter: Int = 1,
+    val lastVerse: Int = 1,
+    val lastPositionMs: Long = 0L
+)

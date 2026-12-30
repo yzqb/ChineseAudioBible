@@ -1,0 +1,364 @@
+import json
+import re
+import urllib.request
+import zipfile
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+USFM_SC_URL = "https://ebible.org/Scriptures/cmn-cu89s_usfm.zip"
+USFM_TC_URL = "https://ebible.org/Scriptures/cmn-cu89t_usfm.zip"
+USFM_SC_ZIP = DATA_DIR / "cmn-cu89s_usfm.zip"
+USFM_TC_ZIP = DATA_DIR / "cmn-cu89t_usfm.zip"
+OUT_JSON = DATA_DIR / "usfm_corpus.json"
+
+# Standard 66-book canon: (book_id, usfm_code, testament, abbr_sc, abbr_tc)
+BOOKS_META = [
+    (1, "GEN", "OT", "创", "創"), (2, "EXO", "OT", "出", "出"), (3, "LEV", "OT", "利", "利"),
+    (4, "NUM", "OT", "民", "民"), (5, "DEU", "OT", "申", "申"), (6, "JOS", "OT", "书", "書"),
+    (7, "JDG", "OT", "士", "士"), (8, "RUT", "OT", "得", "得"), (9, "1SA", "OT", "撒上", "撒上"),
+    (10, "2SA", "OT", "撒下", "撒下"), (11, "1KI", "OT", "王上", "王上"), (12, "2KI", "OT", "王下", "王下"),
+    (13, "1CH", "OT", "代上", "代上"), (14, "2CH", "OT", "代下", "代下"), (15, "EZR", "OT", "拉", "拉"),
+    (16, "NEH", "OT", "尼", "尼"), (17, "EST", "OT", "斯", "斯"), (18, "JOB", "OT", "伯", "伯"),
+    (19, "PSA", "OT", "诗", "詩"), (20, "PRO", "OT", "箴", "箴"), (21, "ECC", "OT", "传", "傳"),
+    (22, "SNG", "OT", "歌", "歌"), (23, "ISA", "OT", "赛", "賽"), (24, "JER", "OT", "耶", "耶"),
+    (25, "LAM", "OT", "哀", "哀"), (26, "EZK", "OT", "结", "結"), (27, "DAN", "OT", "但", "但"),
+    (28, "HOS", "OT", "何", "何"), (29, "JOL", "OT", "珥", "珥"), (30, "AMO", "OT", "摩", "摩"),
+    (31, "OBA", "OT", "俄", "俄"), (32, "JON", "OT", "拿", "拿"), (33, "MIC", "OT", "弥", "彌"),
+    (34, "NAM", "OT", "鸿", "鴻"), (35, "HAB", "OT", "哈", "哈"), (36, "ZEP", "OT", "番", "番"),
+    (37, "HAG", "OT", "该", "該"), (38, "ZEC", "OT", "亚", "亞"), (39, "MAL", "OT", "玛", "瑪"),
+    (40, "MAT", "NT", "太", "太"), (41, "MRK", "NT", "可", "可"), (42, "LUK", "NT", "路", "路"),
+    (43, "JHN", "NT", "约", "約"), (44, "ACT", "NT", "徒", "徒"), (45, "ROM", "NT", "罗", "羅"),
+    (46, "1CO", "NT", "林前", "林前"), (47, "2CO", "NT", "林後", "林後"), (48, "GAL", "NT", "加", "加"),
+    (49, "EPH", "NT", "弗", "弗"), (50, "PHP", "NT", "腓", "腓"), (51, "COL", "NT", "西", "西"),
+    (52, "1TH", "NT", "帖前", "帖前"), (53, "2TH", "NT", "帖后", "帖後"), (54, "1TI", "NT", "提前", "提前"),
+    (55, "2TI", "NT", "提后", "提後"), (56, "TIT", "NT", "多", "多"), (57, "PHM", "NT", "门", "門"),
+    (58, "HEB", "NT", "来", "來"), (59, "JAS", "NT", "雅", "雅"), (60, "1PE", "NT", "彼前", "彼前"),
+    (61, "2PE", "NT", "彼后", "彼後"), (62, "1JN", "NT", "约一", "約一"), (63, "2JN", "NT", "约二", "約二"),
+    (64, "3JN", "NT", "约三", "約三"), (65, "JUD", "NT", "犹", "猶"), (66, "REV", "NT", "启", "啟"),
+]
+# Fix 2CO abbr_sc to simplified 干脆统一简体: 林后
+BOOKS_META = [
+    (bid, code, test, ("林后" if code == "2CO" else asc), atc)
+    for (bid, code, test, asc, atc) in BOOKS_META
+]
+
+FOOTNOTE_RE = re.compile(r"\\f\s+\S+\s*(.*?)\\f\*")
+INLINE_PN_RE = re.compile(r"\\\+?pn\s+(.*?)\\\+?pn\*")
+INLINE_ADD_RE = re.compile(r"\\\+?add\s+(.*?)\\\+?add\*")
+INLINE_QS_RE = re.compile(r"\\\+?qs\s+(.*?)\\\+?qs\*")
+INLINE_FV_RE = re.compile(r"\\\+?fv\s+(.*?)\\\+?fv\*")
+RESIDUAL_TAG_RE = re.compile(r"\\[^\s\u4e00-\u9fff]+")
+FT_EXTRACT_RE = re.compile(r"\\ft\s+(.*)")
+
+
+def download_if_missing(url: str, dest: Path):
+    if dest.exists() and dest.stat().st_size > 100_000:
+        print(f"Using cached {dest.name} ({dest.stat().st_size:,} bytes)")
+        return
+    print(f"Downloading {url} -> {dest} ...")
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    with urllib.request.urlopen(req, timeout=60) as resp, dest.open("wb") as out:
+        out.write(resp.read())
+    print(f"Downloaded {dest.name} ({dest.stat().st_size:,} bytes)")
+
+
+def read_usfm_zip(zip_path: Path) -> dict[str, str]:
+    result = {}
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for name in zf.namelist():
+            m = re.match(r"^\d+-([1-3A-Z]{3}).*\.usfm$", Path(name).name)
+            if m:
+                code = m.group(1)
+                result[code] = zf.read(name).decode("utf-8")
+    return result
+
+
+def clean_inline(raw: str, is_tc: bool, footnotes_out: list[str] | None = None) -> tuple[str, str]:
+    r"""
+    Returns (plain_text, rich_text).
+    rich_text markers:
+      {{...}} = \pn (proper name)
+      [[...]] = \add (translator added word)
+      <<...>> = \qs (Selah)
+      [f:N]   = footnote N index
+    """
+    s = raw.replace("\u3000", "")
+    if is_tc:
+        s = s.replace("上帝", "神")
+
+    # Extract footnotes
+    def repl_fn(m: re.Match) -> str:
+        body = m.group(1).strip()
+        # Strip \fr ... before \ft
+        ft_m = FT_EXTRACT_RE.search(body)
+        fn_text = ft_m.group(1).strip() if ft_m else body
+        # Clean any inline tags inside footnote
+        fn_text = INLINE_PN_RE.sub(r"\1", fn_text)
+        fn_text = INLINE_ADD_RE.sub(r"\1", fn_text)
+        fn_text = INLINE_QS_RE.sub(r"\1", fn_text)
+        fn_text = INLINE_FV_RE.sub(r"\1", fn_text)
+        fn_text = re.sub(r"\\\+?f[rtqv]\*?\s*", "", fn_text).strip()
+        if footnotes_out is not None:
+            idx = len(footnotes_out)
+            footnotes_out.append(fn_text)
+            return f"[f:{idx}]"
+        return ""
+
+    s_with_fn_tokens = FOOTNOTE_RE.sub(repl_fn, s)
+
+    # Rich text conversion (handle nested \+pn / \+qs / \+fv first, then outer \add)
+    rich = INLINE_PN_RE.sub(r"{{\1}}", s_with_fn_tokens)
+    rich = INLINE_QS_RE.sub(r"<<\1>>", rich)
+    rich = INLINE_FV_RE.sub(r"\1", rich)
+    rich = INLINE_ADD_RE.sub(r"[[\1]]", rich)
+    rich = re.sub(r"\s*(\{\{|\[\[)", r"\1", rich)
+    rich = re.sub(r"(\}\}|\]\])\s+", r"\1", rich)
+    rich = re.sub(r"\s+", " ", rich).strip()
+
+    # Plain text conversion (strip [f:N] and inline wrappers, keep inner text)
+    plain = re.sub(r"\[f:\d+\]", "", s_with_fn_tokens)
+    plain = INLINE_PN_RE.sub(r"\1", plain)
+    plain = INLINE_QS_RE.sub(r"\1", plain)
+    plain = INLINE_FV_RE.sub(r"\1", plain)
+    plain = INLINE_ADD_RE.sub(r"\1", plain)
+    plain = re.sub(r"\s+", "", plain).strip() if not re.search(r"[A-Za-z0-9]", plain) else re.sub(r"\s+", " ", plain).strip()
+
+    return plain, rich
+
+
+def parse_book_usfm(usfm_text: str, is_tc: bool) -> dict:
+    book_name = ""
+    chapters = {}  # chapter_num -> dict
+    cur_ch_num = None
+    cur_ch = None
+    cur_verse = None
+
+    pending_section_header = None
+    pending_para = False
+    pending_stanza = False
+    in_poetry = False
+    pending_cross_ref = None
+    pending_speaker = None
+
+    for raw_line in usfm_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        m_tag = re.match(r"^\\([a-z0-9]+)(?:\s+(.*))?$", line)
+        if not m_tag:
+            # Continuation text without tag (rare)
+            if cur_verse is not None:
+                p_txt, r_txt = clean_inline(line, is_tc, cur_verse["footnotes"])
+                if p_txt:
+                    cur_verse["text"] += p_txt
+                    cur_verse["rich"] += r_txt
+            continue
+
+        tag = m_tag.group(1)
+        arg = (m_tag.group(2) or "").strip()
+
+        if tag in ("id", "toc1", "toc3"):
+            continue
+        elif tag in ("h", "toc2", "mt1"):
+            if not book_name and arg:
+                cleaned = arg.replace("\u3000", "").strip()
+                if is_tc:
+                    cleaned = cleaned.replace("上帝", "神")
+                book_name = cleaned
+        elif tag in ("ms1", "s2"):
+            p_hdr, _ = clean_inline(arg, is_tc, None)
+            if p_hdr:
+                if cur_ch is not None and not cur_ch["verses"]:
+                    cur_ch["section_header"] = (
+                        f"{cur_ch['section_header']} / {p_hdr}" if cur_ch["section_header"] else p_hdr
+                    )
+                else:
+                    pending_section_header = (
+                        f"{pending_section_header} / {p_hdr}" if pending_section_header else p_hdr
+                    )
+        elif tag == "c":
+            cur_ch_num = int(arg)
+            cur_ch = {
+                "chapter": cur_ch_num,
+                "superscription": None,
+                "section_header": pending_section_header,
+                "verses": [],
+            }
+            chapters[cur_ch_num] = cur_ch
+            pending_section_header = None
+            cur_verse = None
+            pending_para = False
+            pending_stanza = False
+            in_poetry = False
+            pending_cross_ref = None
+            pending_speaker = None
+        elif tag == "d":
+            p_sup, _ = clean_inline(arg, is_tc, None)
+            if cur_ch is not None and p_sup:
+                cur_ch["superscription"] = p_sup
+        elif tag in ("p", "m"):
+            pending_para = True
+            in_poetry = False
+            if arg and cur_verse is not None:
+                p_txt, r_txt = clean_inline(arg, is_tc, cur_verse["footnotes"])
+                if p_txt:
+                    cur_verse["text"] += " " + p_txt
+                    cur_verse["rich"] += "\n" + r_txt
+        elif tag == "b":
+            pending_stanza = True
+        elif tag == "r":
+            p_ref, _ = clean_inline(arg, is_tc, None)
+            if p_ref:
+                pending_cross_ref = p_ref
+        elif tag == "sp":
+            p_sp, _ = clean_inline(arg, is_tc, None)
+            if p_sp:
+                pending_speaker = p_sp
+        elif tag == "q1":
+            in_poetry = True
+            if arg and cur_verse is not None:
+                p_txt, r_txt = clean_inline(arg, is_tc, cur_verse["footnotes"])
+                if p_txt:
+                    cur_verse["text"] += " " + p_txt
+                    cur_verse["rich"] += "\n" + r_txt
+        elif tag == "v":
+            mv = re.match(r"^(\d+)\s*(.*)$", arg)
+            if not mv:
+                raise ValueError(f"Unexpected \\v format: {line}")
+            v_num = int(mv.group(1))
+            v_body = mv.group(2).strip()
+            fns = []
+            p_txt, r_txt = clean_inline(v_body, is_tc, fns)
+            cur_verse = {
+                "verse": v_num,
+                "text": p_txt,
+                "rich": r_txt,
+                "is_paragraph_start": 1 if pending_para else 0,
+                "is_poetry": 1 if in_poetry else 0,
+                "stanza_break_before": 1 if pending_stanza else 0,
+                "cross_ref": pending_cross_ref,
+                "speaker": pending_speaker,
+                "footnotes": fns,
+            }
+            cur_ch["verses"].append(cur_verse)
+            pending_para = False
+            pending_stanza = False
+            pending_cross_ref = None
+            pending_speaker = None
+        else:
+            raise ValueError(f"Unhandled USFM tag '\\{tag}' in line: {line}")
+
+    return {"name": book_name, "chapters": chapters}
+
+
+def main():
+    download_if_missing(USFM_SC_URL, USFM_SC_ZIP)
+    download_if_missing(USFM_TC_URL, USFM_TC_ZIP)
+
+    sc_files = read_usfm_zip(USFM_SC_ZIP)
+    tc_files = read_usfm_zip(USFM_TC_ZIP)
+    assert len(sc_files) == 66 and len(tc_files) == 66, f"Expected 66 books, got S={len(sc_files)} T={len(tc_files)}"
+
+    corpus_books = []
+    total_chapters = 0
+    total_verses = 0
+    total_superscriptions = 0
+    total_footnotes = 0
+    residual_tags = []
+    shangdi_tc_left = 0
+    u3000_left = 0
+
+    for book_id, code, testament, abbr_sc, abbr_tc in BOOKS_META:
+        b_sc = parse_book_usfm(sc_files[code], is_tc=False)
+        b_tc = parse_book_usfm(tc_files[code], is_tc=True)
+
+        assert set(b_sc["chapters"].keys()) == set(b_tc["chapters"].keys()), f"Chapter mismatch in {code}"
+        ch_nums = sorted(b_sc["chapters"].keys())
+        merged_chapters = []
+
+        for ch_num in ch_nums:
+            ch_sc = b_sc["chapters"][ch_num]
+            ch_tc = b_tc["chapters"][ch_num]
+            assert len(ch_sc["verses"]) == len(ch_tc["verses"]), (
+                f"Verse count mismatch in {code} {ch_num}: S={len(ch_sc['verses'])} T={len(ch_tc['verses'])}"
+            )
+            if ch_sc["superscription"]:
+                total_superscriptions += 1
+
+            merged_verses = []
+            for vs, vt in zip(ch_sc["verses"], ch_tc["verses"]):
+                assert vs["verse"] == vt["verse"], f"Verse num mismatch in {code} {ch_num}: {vs['verse']} vs {vt['verse']}"
+
+                # Sanity checks
+                all_fields = [vs["text"], vs["rich"], vt["text"], vt["rich"]] + vs["footnotes"] + vt["footnotes"]
+                for field in all_fields:
+                    if "\u3000" in field:
+                        u3000_left += 1
+                    m_res = RESIDUAL_TAG_RE.search(field)
+                    if m_res:
+                        residual_tags.append(f"{code} {ch_num}:{vs['verse']} -> {m_res.group(0)}")
+                if "上帝" in vt["text"] or "上帝" in vt["rich"]:
+                    shangdi_tc_left += 1
+
+                total_footnotes += len(vs["footnotes"])
+                merged_verses.append({
+                    "verse": vs["verse"],
+                    "text_sc": vs["text"],
+                    "text_tc": vt["text"],
+                    "rich_sc": vs["rich"],
+                    "rich_tc": vt["rich"],
+                    "is_paragraph_start": vs["is_paragraph_start"],
+                    "is_poetry": vs["is_poetry"],
+                    "stanza_break_before": vs["stanza_break_before"],
+                    "cross_ref_sc": vs["cross_ref"],
+                    "cross_ref_tc": vt["cross_ref"],
+                    "speaker_sc": vs["speaker"],
+                    "speaker_tc": vt["speaker"],
+                    "footnotes_sc": vs["footnotes"] if vs["footnotes"] else None,
+                    "footnotes_tc": vt["footnotes"] if vt["footnotes"] else None,
+                })
+                total_verses += 1
+
+            merged_chapters.append({
+                "chapter": ch_num,
+                "superscription_sc": ch_sc["superscription"],
+                "superscription_tc": ch_tc["superscription"],
+                "section_header_sc": ch_sc["section_header"],
+                "section_header_tc": ch_tc["section_header"],
+                "verses": merged_verses,
+            })
+            total_chapters += 1
+
+        corpus_books.append({
+            "id": book_id,
+            "code": code,
+            "testament": testament,
+            "name_sc": b_sc["name"],
+            "name_tc": b_tc["name"],
+            "abbr_sc": abbr_sc,
+            "abbr_tc": abbr_tc,
+            "chapter_count": len(merged_chapters),
+            "chapters": merged_chapters,
+        })
+
+    assert len(corpus_books) == 66
+    assert total_chapters == 1189, f"Expected 1189 chapters, got {total_chapters}"
+    assert total_verses == 31021, f"Expected 31021 verses, got {total_verses}"
+    assert shangdi_tc_left == 0, f"Found {shangdi_tc_left} remaining '上帝' in TC!"
+    assert u3000_left == 0, f"Found {u3000_left} remaining U+3000!"
+    assert len(residual_tags) == 0, f"Found {len(residual_tags)} residual USFM tags: {residual_tags[:10]}"
+
+    OUT_JSON.write_text(json.dumps({"books": corpus_books}, ensure_ascii=False), encoding="utf-8")
+    print("=== USFM CORPUS BUILD SUCCESS ===")
+    print(f"Books: {len(corpus_books)} | Chapters: {total_chapters} | Verses: {total_verses}")
+    print(f"Superscriptions (\\d): {total_superscriptions} | Footnotes: {total_footnotes}")
+    print(f"Residual USFM tags: 0 | Residual U+3000: 0 | Residual '上帝' in TC: 0")
+    print(f"Saved: {OUT_JSON} ({OUT_JSON.stat().st_size / 1024 / 1024:.2f} MB)")
+
+
+if __name__ == "__main__":
+    main()

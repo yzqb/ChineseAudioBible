@@ -1,0 +1,336 @@
+package io.github.yzqb.chineseaudiobible.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.yzqb.chineseaudiobible.AudioBibleApp
+import io.github.yzqb.chineseaudiobible.audio.PackStatus
+import io.github.yzqb.chineseaudiobible.data.model.AppSettings
+import io.github.yzqb.chineseaudiobible.data.model.AppThemeMode
+import io.github.yzqb.chineseaudiobible.data.model.AudioDownloadSource
+import io.github.yzqb.chineseaudiobible.data.model.Book
+import io.github.yzqb.chineseaudiobible.data.model.BookmarkItem
+import io.github.yzqb.chineseaudiobible.data.model.ChapterInfo
+import io.github.yzqb.chineseaudiobible.data.model.ColorPaletteStyle
+import io.github.yzqb.chineseaudiobible.data.model.SearchResult
+import io.github.yzqb.chineseaudiobible.data.model.Testament
+import io.github.yzqb.chineseaudiobible.data.model.Verse
+import io.github.yzqb.chineseaudiobible.player.PlaybackUiState
+import io.github.yzqb.chineseaudiobible.player.SleepTimerOption
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class ReaderUiState(
+    val isLoading: Boolean = true,
+    val books: List<Book> = emptyList(),
+    val currentBook: Book? = null,
+    val currentChapter: Int = 1,
+    val chapterInfo: ChapterInfo? = null,
+    val verses: List<Verse> = emptyList(),
+    val scrollToVerseRequest: Int? = null,
+    val highlightedVerse: Int? = null,
+    val hasCurrentChapterAudio: Boolean = false
+)
+
+data class SearchUiState(
+    val query: String = "",
+    val testamentFilter: Testament? = null,
+    val isSearching: Boolean = false,
+    val results: List<SearchResult> = emptyList()
+)
+
+class BibleViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as AudioBibleApp
+    private val bibleDb = app.bibleDatabase
+    private val userDb = app.userDataDatabase
+    private val prefs = app.userPreferences
+    private val audioManager = app.audioPackManager
+    private val player = app.playerController
+
+    val settings: StateFlow<AppSettings> = prefs.settingsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = AppSettings()
+    )
+
+    val playbackState: StateFlow<PlaybackUiState> = player.state
+    val bookmarks: StateFlow<List<BookmarkItem>> = userDb.bookmarks
+    val otPackStatus: StateFlow<PackStatus> = audioManager.otStatus
+    val ntPackStatus: StateFlow<PackStatus> = audioManager.ntStatus
+    val missingAudioEvents = player.missingAudioEvents
+
+    private val _readerState = MutableStateFlow(ReaderUiState())
+    val readerState: StateFlow<ReaderUiState> = _readerState.asStateFlow()
+
+    private val _searchState = MutableStateFlow(SearchUiState())
+    val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
+
+    private var searchJob: Job? = null
+    private var highlightClearJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            val books = bibleDb.getAllBooks()
+            val initialSettings = prefs.settingsFlow.first()
+            _readerState.update { it.copy(books = books) }
+            loadChapter(
+                bookId = initialSettings.lastBookId,
+                chapter = initialSettings.lastChapter,
+                scrollToVerse = initialSettings.lastVerse.takeIf { it > 1 },
+                highlightVerse = null,
+                persistLocation = false
+            )
+            userDb.refreshBookmarks()
+        }
+
+        viewModelScope.launch {
+            player.chapterChangedEvents.collect { (bookId, chapter) ->
+                loadChapter(bookId, chapter, scrollToVerse = 1, highlightVerse = null)
+            }
+        }
+
+        viewModelScope.launch {
+            otPackStatus.collect { refreshCurrentAudioFlag() }
+        }
+        viewModelScope.launch {
+            ntPackStatus.collect { refreshCurrentAudioFlag() }
+        }
+    }
+
+    fun loadChapter(
+        bookId: Int,
+        chapter: Int,
+        scrollToVerse: Int? = null,
+        highlightVerse: Int? = null,
+        persistLocation: Boolean = true
+    ) {
+        viewModelScope.launch {
+            val books = _readerState.value.books.ifEmpty { bibleDb.getAllBooks() }
+            val book = books.firstOrNull { it.id == bookId } ?: books.firstOrNull() ?: return@launch
+            val safeChapter = chapter.coerceIn(1, book.chapterCount)
+            val info = bibleDb.getChapterInfo(book.id, safeChapter)
+            val verses = bibleDb.getVerses(book.id, safeChapter)
+            val hasAudio = audioManager.getChapterAudioFile(book.id, safeChapter) != null
+
+            _readerState.update {
+                it.copy(
+                    isLoading = false,
+                    books = books,
+                    currentBook = book,
+                    currentChapter = safeChapter,
+                    chapterInfo = info,
+                    verses = verses,
+                    scrollToVerseRequest = scrollToVerse,
+                    highlightedVerse = highlightVerse,
+                    hasCurrentChapterAudio = hasAudio
+                )
+            }
+
+            if (persistLocation) {
+                prefs.saveReadingLocation(book.id, safeChapter, scrollToVerse ?: 1)
+            }
+
+            highlightClearJob?.cancel()
+            if (highlightVerse != null) {
+                highlightClearJob = viewModelScope.launch {
+                    delay(4500L)
+                    _readerState.update {
+                        if (it.highlightedVerse == highlightVerse) it.copy(highlightedVerse = null) else it
+                    }
+                }
+            }
+        }
+    }
+
+    fun saveVisibleVerse(verse: Int) {
+        val st = _readerState.value
+        val bid = st.currentBook?.id ?: return
+        viewModelScope.launch {
+            prefs.saveReadingLocation(bid, st.currentChapter, verse)
+        }
+    }
+
+    fun clearHighlightedVerse() {
+        highlightClearJob?.cancel()
+        _readerState.update { it.copy(highlightedVerse = null) }
+    }
+
+    fun consumeScrollToVerseRequest() {
+        _readerState.update { it.copy(scrollToVerseRequest = null) }
+    }
+
+    fun goToPreviousChapter() {
+        val state = _readerState.value
+        val book = state.currentBook ?: return
+        if (state.currentChapter > 1) {
+            loadChapter(book.id, state.currentChapter - 1, scrollToVerse = 1)
+        } else if (book.id > 1) {
+            val prevBook = state.books.firstOrNull { it.id == book.id - 1 } ?: return
+            loadChapter(prevBook.id, prevBook.chapterCount, scrollToVerse = 1)
+        }
+    }
+
+    fun goToNextChapter() {
+        val state = _readerState.value
+        val book = state.currentBook ?: return
+        if (state.currentChapter < book.chapterCount) {
+            loadChapter(book.id, state.currentChapter + 1, scrollToVerse = 1)
+        } else if (book.id < 66) {
+            loadChapter(book.id + 1, 1, scrollToVerse = 1)
+        }
+    }
+
+    fun hasBookAudio(bookId: Int): Boolean = audioManager.hasBookAudio(bookId)
+
+    private fun refreshCurrentAudioFlag() {
+        val st = _readerState.value
+        val bid = st.currentBook?.id ?: return
+        val hasAudio = audioManager.getChapterAudioFile(bid, st.currentChapter) != null
+        _readerState.update { it.copy(hasCurrentChapterAudio = hasAudio) }
+    }
+
+    // Playback actions
+    fun togglePlayPause() {
+        val st = _readerState.value
+        val bid = st.currentBook?.id ?: return
+        player.togglePlayPause(bid, st.currentChapter, settings.value.isTraditional)
+    }
+
+    fun playFromVerse(verse: Verse) {
+        clearHighlightedVerse()
+        viewModelScope.launch {
+            prefs.savePlaybackLocation(verse.bookId, verse.chapter, verse.verse, verse.startMs)
+        }
+        player.playChapterOrSeek(
+            bookId = verse.bookId,
+            chapter = verse.chapter,
+            seekMs = verse.startMs,
+            isTraditional = settings.value.isTraditional
+        )
+    }
+
+    fun playFromSuperscription(info: ChapterInfo) {
+        clearHighlightedVerse()
+        val start = info.superscriptionStartMs ?: 0L
+        player.playChapterOrSeek(
+            bookId = info.bookId,
+            chapter = info.chapter,
+            seekMs = start,
+            isTraditional = settings.value.isTraditional
+        )
+    }
+
+    fun seekTo(ms: Long) = player.seekTo(ms)
+    fun setPlaybackSpeed(speed: Float) = player.setPlaybackSpeed(speed)
+    fun setSleepTimer(option: SleepTimerOption) = player.setSleepTimer(option)
+
+    // Bookmarks
+    fun toggleBookmark(bookId: Int, chapter: Int, verse: Int, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val added = userDb.toggleBookmark(bookId, chapter, verse)
+            onResult(added)
+        }
+    }
+
+    fun removeBookmark(id: Long) {
+        viewModelScope.launch { userDb.removeBookmark(id) }
+    }
+
+    fun removeBookmarks(ids: Collection<Long>) {
+        viewModelScope.launch { userDb.removeBookmarks(ids) }
+    }
+
+    // Search
+    fun updateSearchQuery(query: String) {
+        _searchState.update { it.copy(query = query) }
+        triggerSearch()
+    }
+
+    fun updateSearchFilter(testament: Testament?) {
+        _searchState.update { it.copy(testamentFilter = testament) }
+        triggerSearch()
+    }
+
+    private fun triggerSearch() {
+        searchJob?.cancel()
+        val q = _searchState.value.query.trim()
+        val filter = _searchState.value.testamentFilter
+        if (q.isEmpty()) {
+            _searchState.update { it.copy(isSearching = false, results = emptyList()) }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            _searchState.update { it.copy(isSearching = true) }
+            delay(200L)
+            val res = bibleDb.searchVerses(q, filter)
+            _searchState.update { it.copy(isSearching = false, results = res) }
+        }
+    }
+
+    // Settings
+    fun setTraditional(isTc: Boolean) {
+        viewModelScope.launch { prefs.setTraditional(isTc) }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch { prefs.setThemeMode(mode) }
+    }
+
+    fun setUseDynamicColor(enabled: Boolean) {
+        viewModelScope.launch { prefs.setUseDynamicColor(enabled) }
+    }
+
+    fun setPaletteStyle(style: ColorPaletteStyle) {
+        viewModelScope.launch { prefs.setPaletteStyle(style) }
+    }
+
+    fun setAudioSource(source: AudioDownloadSource) {
+        viewModelScope.launch { prefs.setAudioSource(source) }
+    }
+
+    fun setFontSizeSp(sp: Float) {
+        viewModelScope.launch { prefs.setFontSizeSp(sp) }
+    }
+
+    fun setLineHeightMultiplier(mult: Float) {
+        viewModelScope.launch { prefs.setLineHeightMultiplier(mult) }
+    }
+
+    fun setShowProperNameUnderline(show: Boolean) {
+        viewModelScope.launch { prefs.setShowProperNameUnderline(show) }
+    }
+
+    fun setShowCrossRefs(show: Boolean) {
+        viewModelScope.launch { prefs.setShowCrossRefs(show) }
+    }
+
+    fun setAutoContinueNextChapter(enabled: Boolean) {
+        viewModelScope.launch { prefs.setAutoContinueNextChapter(enabled) }
+    }
+
+    fun setAutoScrollToActiveVerse(enabled: Boolean) {
+        viewModelScope.launch { prefs.setAutoScrollToActiveVerse(enabled) }
+    }
+
+    // Audio pack management
+    fun startPackDownload(testament: Testament) {
+        audioManager.startDownload(testament, settings.value.audioSource)
+    }
+
+    fun pausePackDownload(testament: Testament) {
+        audioManager.pauseDownload(testament)
+    }
+
+    fun deletePack(testament: Testament) {
+        audioManager.deletePack(testament)
+    }
+}

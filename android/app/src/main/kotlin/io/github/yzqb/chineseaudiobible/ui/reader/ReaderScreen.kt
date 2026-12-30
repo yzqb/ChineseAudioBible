@@ -1,0 +1,1239 @@
+package io.github.yzqb.chineseaudiobible.ui.reader
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.yzqb.chineseaudiobible.data.model.AppSettings
+import io.github.yzqb.chineseaudiobible.data.model.Book
+import io.github.yzqb.chineseaudiobible.data.model.Testament
+import io.github.yzqb.chineseaudiobible.data.model.Verse
+import io.github.yzqb.chineseaudiobible.player.PlaybackUiState
+import io.github.yzqb.chineseaudiobible.player.SleepTimerOption
+import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
+
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalFoundationApi::class
+)
+@Composable
+fun ReaderScreen(
+    viewModel: BibleViewModel,
+    onOpenSearch: () -> Unit,
+    onOpenBookmarks: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val readerState by viewModel.readerState.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+
+    val isTc = settings.isTraditional
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var showBookPicker by remember { mutableStateOf(false) }
+    var showPlayerSheet by remember { mutableStateOf(false) }
+    var selectedVerseForActions by remember { mutableStateOf<Verse?>(null) }
+    var selectedFootnotesVerse by remember { mutableStateOf<Verse?>(null) }
+    var userScrolledAway by remember { mutableStateOf(false) }
+
+    val bookmarkedKeys = remember(bookmarks) {
+        bookmarks.map { Triple(it.bookId, it.chapter, it.verse) }.toSet()
+    }
+
+    val isPlayingCurrentChapter =
+        playback.playingBookId == readerState.currentBook?.id &&
+            playback.playingChapter == readerState.currentChapter
+    val activeVerseNum = if (isPlayingCurrentChapter) playback.activeVerse else null
+
+    LaunchedEffect(Unit) {
+        viewModel.missingAudioEvents.collect { testament ->
+            val label = testament.label(isTc)
+            val msg = if (isTc) "尚未下載${label}音訊包" else "尚未下载${label}音频包"
+            val action = if (isTc) "去下載" else "去下载"
+            val res = snackbarHostState.showSnackbar(msg, actionLabel = action)
+            if (res == SnackbarResult.ActionPerformed) {
+                onOpenSettings()
+            }
+        }
+    }
+
+    // Handle explicit scroll-to-verse navigation (startup restore / search / bookmarks / chapter switch)
+    LaunchedEffect(readerState.scrollToVerseRequest, readerState.verses) {
+        val targetVerse = readerState.scrollToVerseRequest ?: return@LaunchedEffect
+        val idx = readerState.verses.indexOfFirst { it.verse == targetVerse }
+        if (idx >= 0) {
+            val headerOffset = if (readerState.chapterInfo?.superscription(isTc) != null) 2 else 1
+            listState.scrollToItem((idx + headerOffset).coerceAtLeast(0))
+            viewModel.consumeScrollToVerseRequest()
+        } else if (targetVerse == 1 && readerState.verses.isNotEmpty()) {
+            listState.scrollToItem(0)
+            viewModel.consumeScrollToVerseRequest()
+        }
+    }
+
+    // Persist reading position whenever scrolling settles so reopening returns to exact verse
+    LaunchedEffect(listState, readerState.verses, readerState.chapterInfo) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .filter { inProgress -> !inProgress }
+            .collect {
+                val verses = readerState.verses
+                if (verses.isEmpty()) return@collect
+                val headerOffset = if (readerState.chapterInfo?.superscription(isTc) != null) 2 else 1
+                val firstVerseIdx = (listState.firstVisibleItemIndex - headerOffset).coerceIn(0, verses.lastIndex)
+                viewModel.saveVisibleVerse(verses[firstVerseIdx].verse)
+            }
+    }
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress && playback.isPlaying && isPlayingCurrentChapter) {
+            userScrolledAway = true
+        }
+    }
+
+    LaunchedEffect(activeVerseNum, isPlayingCurrentChapter, settings.autoScrollToActiveVerse) {
+        if (!settings.autoScrollToActiveVerse || !isPlayingCurrentChapter || !playback.isPlaying) return@LaunchedEffect
+        if (userScrolledAway) return@LaunchedEffect
+        val vNum = activeVerseNum ?: return@LaunchedEffect
+        if (vNum == 0) {
+            listState.animateScrollToItem(0)
+            return@LaunchedEffect
+        }
+        val idx = readerState.verses.indexOfFirst { it.verse == vNum }
+        if (idx >= 0) {
+            val headerOffset = if (readerState.chapterInfo?.superscription(isTc) != null) 2 else 1
+            val targetIndex = (idx + headerOffset).coerceAtLeast(0)
+            val visibleIndices = listState.layoutInfo.visibleItemsInfo.map { it.index }
+            val centerOk = visibleIndices.size >= 3 &&
+                targetIndex in visibleIndices.drop(1).dropLast(1)
+            if (!centerOk) {
+                listState.animateScrollToItem((targetIndex - 1).coerceAtLeast(0))
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = 112.dp)
+            )
+        },
+        topBar = {
+            CenterAlignedTopAppBar(
+                windowInsets = WindowInsets.statusBars,
+                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
+                navigationIcon = {
+                    IconButton(onClick = onOpenBookmarks) {
+                        Icon(
+                            Icons.Rounded.Bookmarks,
+                            contentDescription = if (isTc) "書籤" else "书签"
+                        )
+                    }
+                },
+                title = {
+                    val bookName = readerState.currentBook?.name(isTc) ?: (if (isTc) "聖經" else "圣经")
+                    val unit = if (readerState.currentBook?.id == 19) "篇" else "章"
+                    Surface(
+                        onClick = { showBookPicker = true },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$bookName · 第 ${readerState.currentChapter} $unit",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                Icons.Rounded.ArrowDropDown,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onOpenSearch) {
+                        Icon(Icons.Rounded.Search, contentDescription = if (isTc) "搜尋" else "搜索")
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(Icons.Rounded.Settings, contentDescription = if (isTc) "設定" else "设置")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = 148.dp
+                )
+            ) {
+                item(key = "chapter_header") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        readerState.chapterInfo?.sectionHeader(isTc)?.let { hdr ->
+                            Text(
+                                text = hdr,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                        }
+                        if (!readerState.hasCurrentChapterAudio && readerState.currentBook != null) {
+                            val testLabel = readerState.currentBook!!.testament.label(isTc)
+                            Surface(
+                                onClick = onOpenSettings,
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = if (isTc) {
+                                            "尚未下載${testLabel}音訊包 · 點擊前往下載"
+                                        } else {
+                                            "尚未下载${testLabel}音频包 · 点击前往下载"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val chInfo = readerState.chapterInfo
+                val supText = chInfo?.superscription(isTc)
+                if (chInfo != null && supText != null) {
+                    item(key = "superscription") {
+                        val isSupActive = activeVerseNum == 0
+                        val bg by animateColorAsState(
+                            targetValue = if (isSupActive) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            label = "sup_bg"
+                        )
+                        Surface(
+                            onClick = {
+                                userScrolledAway = false
+                                viewModel.playFromSuperscription(chInfo)
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = bg,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = supText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontStyle = FontStyle.Italic,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (chInfo.superscriptionStartMs != null) {
+                                    Icon(
+                                        Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                items(
+                    items = readerState.verses,
+                    key = { it.id }
+                ) { verse ->
+                    val isActive = activeVerseNum == verse.verse
+                    val isSearchHighlighted = readerState.highlightedVerse == verse.verse
+                    val isBookmarked = Triple(verse.bookId, verse.chapter, verse.verse) in bookmarkedKeys
+                    VerseItemRow(
+                        verse = verse,
+                        settings = settings,
+                        isActive = isActive,
+                        isSearchHighlighted = isSearchHighlighted,
+                        isBookmarked = isBookmarked,
+                        onClick = {
+                            userScrolledAway = false
+                            viewModel.playFromVerse(verse)
+                        },
+                        onLongClick = { selectedVerseForActions = verse },
+                        onOpenFootnotes = { selectedFootnotesVerse = verse }
+                    )
+                }
+
+                item(key = "chapter_footer") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 20.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val canPrev = (readerState.currentBook?.id ?: 1) > 1 || readerState.currentChapter > 1
+                        val canNext = (readerState.currentBook?.id ?: 66) < 66 ||
+                            readerState.currentChapter < (readerState.currentBook?.chapterCount ?: 1)
+                        FilledTonalButton(
+                            onClick = { viewModel.goToPreviousChapter() },
+                            enabled = canPrev
+                        ) {
+                            Icon(Icons.Rounded.SkipPrevious, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text("上一章")
+                        }
+                        FilledTonalButton(
+                            onClick = { viewModel.goToNextChapter() },
+                            enabled = canNext
+                        ) {
+                            Text("下一章")
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.Rounded.SkipNext, contentDescription = null)
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = userScrolledAway && playback.isPlaying && isPlayingCurrentChapter && activeVerseNum != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 112.dp)
+            ) {
+                AssistChip(
+                    onClick = {
+                        userScrolledAway = false
+                        val vNum = activeVerseNum ?: return@AssistChip
+                        val idx = readerState.verses.indexOfFirst { it.verse == vNum }
+                        if (idx >= 0) {
+                            scope.launch {
+                                val headerOffset = if (readerState.chapterInfo?.superscription(isTc) != null) 2 else 1
+                                listState.animateScrollToItem((idx + headerOffset - 1).coerceAtLeast(0))
+                            }
+                        }
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    },
+                    label = { Text(if (isTc) "回到朗讀位置" else "回到朗读位置") }
+                )
+            }
+
+            FloatingAudioPlayerDock(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                playback = playback,
+                isPlayingCurrentChapter = isPlayingCurrentChapter,
+                isTraditional = isTc,
+                onPrevChapter = { viewModel.goToPreviousChapter() },
+                onNextChapter = { viewModel.goToNextChapter() },
+                onTogglePlay = {
+                    userScrolledAway = false
+                    viewModel.togglePlayPause()
+                },
+                onOpenControls = { showPlayerSheet = true }
+            )
+        }
+    }
+
+    if (showBookPicker) {
+        BookChapterPickerSheet(
+            books = readerState.books,
+            currentBookId = readerState.currentBook?.id ?: 1,
+            currentChapter = readerState.currentChapter,
+            isTraditional = isTc,
+            hasBookAudio = { viewModel.hasBookAudio(it) },
+            onSelect = { bid, ch ->
+                showBookPicker = false
+                viewModel.loadChapter(bid, ch, scrollToVerse = 1)
+            },
+            onDismiss = { showBookPicker = false }
+        )
+    }
+
+    if (showPlayerSheet) {
+        PlayerControlSheet(
+            playback = playback,
+            settings = settings,
+            onSeek = { viewModel.seekTo(it) },
+            onSetSpeed = { viewModel.setPlaybackSpeed(it) },
+            onSetSleepTimer = { viewModel.setSleepTimer(it) },
+            onToggleAutoContinue = { viewModel.setAutoContinueNextChapter(it) },
+            onDismiss = { showPlayerSheet = false }
+        )
+    }
+
+    selectedVerseForActions?.let { verse ->
+        val isBookmarked = Triple(verse.bookId, verse.chapter, verse.verse) in bookmarkedKeys
+        ModalBottomSheet(onDismissRequest = { selectedVerseForActions = null }) {
+            val bookName = readerState.currentBook?.name(isTc).orEmpty()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp)
+            ) {
+                Text(
+                    text = "$bookName ${verse.chapter}:${verse.verse}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+                )
+                ListItem(
+                    headlineContent = { Text(if (isTc) "從本節開始播放" else "从本节开始播放") },
+                    leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        selectedVerseForActions = null
+                        userScrolledAway = false
+                        viewModel.playFromVerse(verse)
+                    }
+                )
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            if (isBookmarked) {
+                                if (isTc) "取消書籤收藏" else "取消书签收藏"
+                            } else {
+                                if (isTc) "加入書籤收藏" else "加入书签收藏"
+                            }
+                        )
+                    },
+                    leadingContent = {
+                        Icon(
+                            if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                            contentDescription = null
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        selectedVerseForActions = null
+                        viewModel.toggleBookmark(verse.bookId, verse.chapter, verse.verse) { added ->
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    if (added) {
+                                        if (isTc) "已加入書籤" else "已加入书签"
+                                    } else {
+                                        if (isTc) "已取消書籤" else "已取消书签"
+                                    }
+                                )
+                            }
+                        }
+                    }
+                )
+                ListItem(
+                    headlineContent = { Text(if (isTc) "複製經文" else "复制经文") },
+                    leadingContent = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        selectedVerseForActions = null
+                        val clipText = "$bookName ${verse.chapter}:${verse.verse} ${verse.text(isTc)}"
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("scripture", clipText))
+                        scope.launch {
+                            snackbarHostState.showSnackbar(if (isTc) "已複製到剪貼簿" else "已复制到剪贴板")
+                        }
+                    }
+                )
+                if (verse.footnotes(isTc).isNotEmpty()) {
+                    ListItem(
+                        headlineContent = { Text(if (isTc) "查看譯者腳註" else "查看译者脚注") },
+                        leadingContent = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                        modifier = Modifier.clickable {
+                            selectedVerseForActions = null
+                            selectedFootnotesVerse = verse
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    selectedFootnotesVerse?.let { verse ->
+        ModalBottomSheet(onDismissRequest = { selectedFootnotesVerse = null }) {
+            val bookName = readerState.currentBook?.name(isTc).orEmpty()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = "$bookName ${verse.chapter}:${verse.verse} · " + if (isTc) "譯者腳註" else "译者脚注",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(12.dp))
+                verse.footnotes(isTc).forEachIndexed { idx, note ->
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "[注${idx + 1}] $note",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VerseItemRow(
+    verse: Verse,
+    settings: AppSettings,
+    isActive: Boolean,
+    isSearchHighlighted: Boolean,
+    isBookmarked: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onOpenFootnotes: () -> Unit
+) {
+    val isTc = settings.isTraditional
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            isSearchHighlighted -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+            else -> MaterialTheme.colorScheme.background
+        },
+        label = "verse_bg"
+    )
+
+    val topSpacing = when {
+        verse.stanzaBreakBefore -> 14.dp
+        verse.isParagraphStart -> 10.dp
+        else -> 2.dp
+    }
+
+    val selahColor = MaterialTheme.colorScheme.tertiary
+    val footnoteColor = MaterialTheme.colorScheme.primary
+    val richStr = verse.rich(isTc)
+
+    val annotated = remember(
+        richStr,
+        settings.showProperNameUnderline,
+        selahColor,
+        footnoteColor
+    ) {
+        RichScriptureParser.buildVerseAnnotatedString(
+            rich = richStr,
+            showProperNameUnderline = settings.showProperNameUnderline,
+            selahColor = selahColor,
+            footnoteColor = footnoteColor
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = topSpacing)
+    ) {
+        if (settings.showCrossRefs) {
+            verse.crossRef(isTc)?.let { xref ->
+                Text(
+                    text = xref,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)
+                )
+            }
+        }
+        verse.speaker(isTc)?.let { sp ->
+            Text(
+                text = sp,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.padding(start = 8.dp, bottom = 2.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(containerColor)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .padding(
+                    start = if (verse.isPoetry) 18.dp else 10.dp,
+                    end = 10.dp,
+                    top = 7.dp,
+                    bottom = 7.dp
+                )
+        ) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(30.dp)
+                        .padding(top = 3.dp)
+                ) {
+                    Text(
+                        text = "${verse.verse}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isActive || isSearchHighlighted) FontWeight.Bold else FontWeight.Medium,
+                        color = when {
+                            isActive -> MaterialTheme.colorScheme.primary
+                            isSearchHighlighted -> MaterialTheme.colorScheme.tertiary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        }
+                    )
+                    if (isBookmarked) {
+                        Icon(
+                            Icons.Rounded.Bookmark,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .size(13.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = annotated,
+                        fontSize = settings.fontSizeSp.sp,
+                        lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (verse.footnotes(isTc).isNotEmpty()) {
+                        TextButton(
+                            onClick = onOpenFootnotes,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                            modifier = Modifier.height(28.dp)
+                        ) {
+                            Text(
+                                text = if (isTc) "查看 ${verse.footnotes(isTc).size} 條腳註" else "查看 ${verse.footnotes(isTc).size} 条脚注",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FloatingAudioPlayerDock(
+    modifier: Modifier = Modifier,
+    playback: PlaybackUiState,
+    isPlayingCurrentChapter: Boolean,
+    isTraditional: Boolean,
+    onPrevChapter: () -> Unit,
+    onNextChapter: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onOpenControls: () -> Unit
+) {
+    val progress = if (isPlayingCurrentChapter && playback.durationMs > 0L) {
+        (playback.positionMs.toFloat() / playback.durationMs).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
+    val playCorner by animateDpAsState(
+        targetValue = if (playback.isPlaying && isPlayingCurrentChapter) 14.dp else 26.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "play_morph"
+    )
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+        shadowElevation = 6.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenControls),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = formatDurationMs(if (isPlayingCurrentChapter) playback.positionMs else 0L),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.width(10.dp))
+                LinearWavyProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(10.dp),
+                    amplitude = { if (playback.isPlaying && isPlayingCurrentChapter) 0.7f else 0f }
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = formatDurationMs(if (isPlayingCurrentChapter) playback.durationMs else 0L),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    onClick = onOpenControls,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = "${trimSpeed(playback.playbackSpeed)}x",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onPrevChapter) {
+                        Icon(
+                            Icons.Rounded.SkipPrevious,
+                            contentDescription = "上一章",
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        onClick = onTogglePlay,
+                        shape = RoundedCornerShape(playCorner),
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(52.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (playback.isPlaying && isPlayingCurrentChapter) {
+                                    Icons.Rounded.Pause
+                                } else {
+                                    Icons.Rounded.PlayArrow
+                                },
+                                contentDescription = if (playback.isPlaying) "暂停" else "播放",
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    IconButton(onClick = onNextChapter) {
+                        Icon(
+                            Icons.Rounded.SkipNext,
+                            contentDescription = "下一章",
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+
+                val sleepActive = playback.sleepOption != SleepTimerOption.OFF
+                Surface(
+                    onClick = onOpenControls,
+                    shape = CircleShape,
+                    color = if (sleepActive) {
+                        MaterialTheme.colorScheme.tertiaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.Timer,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = if (sleepActive) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                        if (sleepActive) {
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = when (playback.sleepOption) {
+                                    SleepTimerOption.END_OF_CHAPTER -> "本章"
+                                    else -> "${(playback.sleepRemainingMs / 60_000L) + 1}m"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BookChapterPickerSheet(
+    books: List<Book>,
+    currentBookId: Int,
+    currentChapter: Int,
+    isTraditional: Boolean,
+    hasBookAudio: (Int) -> Boolean,
+    onSelect: (Int, Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedTestament by remember {
+        mutableStateOf(if (currentBookId <= 39) Testament.OT else Testament.NT)
+    }
+    var pickedBook by remember {
+        mutableStateOf<Book?>(null)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 420.dp, max = 640.dp)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            if (pickedBook == null) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    Testament.entries.forEachIndexed { idx, t ->
+                        SegmentedButton(
+                            selected = selectedTestament == t,
+                            onClick = { selectedTestament = t },
+                            shape = SegmentedButtonDefaults.itemShape(idx, Testament.entries.size)
+                        ) {
+                            Text(t.label(isTraditional))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+
+                val filtered = remember(books, selectedTestament) {
+                    books.filter { it.testament == selectedTestament }
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 104.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items(filtered, key = { it.id }) { book ->
+                        val isCurrent = book.id == currentBookId
+                        val audioReady = remember(book.id) { hasBookAudio(book.id) }
+                        Surface(
+                            onClick = {
+                                if (book.chapterCount == 1) {
+                                    onSelect(book.id, 1)
+                                } else {
+                                    pickedBook = book
+                                }
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isCurrent) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = book.abbr(isTraditional),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isCurrent) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    )
+                                    if (audioReady) {
+                                        Icon(
+                                            Icons.Rounded.GraphicEq,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = book.name(isTraditional),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                val b = pickedBook!!
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = b.name(isTraditional),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    TextButton(onClick = { pickedBook = null }) {
+                        Text(if (isTraditional) "返回書卷" else "返回书卷")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 58.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items((1..b.chapterCount).toList()) { ch ->
+                        val isCur = b.id == currentBookId && ch == currentChapter
+                        Surface(
+                            onClick = { onSelect(b.id, ch) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isCur) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            ) {
+                                Text(
+                                    text = "$ch",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (isCur) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlayerControlSheet(
+    playback: PlaybackUiState,
+    settings: AppSettings,
+    onSeek: (Long) -> Unit,
+    onSetSpeed: (Float) -> Unit,
+    onSetSleepTimer: (SleepTimerOption) -> Unit,
+    onToggleAutoContinue: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isTc = settings.isTraditional
+    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Text(
+                text = "播放控制",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(12.dp))
+
+            val dur = playback.durationMs.coerceAtLeast(1L)
+            var dragPos by remember(playback.positionMs) { mutableStateOf(playback.positionMs.toFloat()) }
+            Slider(
+                value = dragPos.coerceIn(0f, dur.toFloat()),
+                onValueChange = { dragPos = it },
+                onValueChangeFinished = { onSeek(dragPos.toLong()) },
+                valueRange = 0f..dur.toFloat()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(formatDurationMs(dragPos.toLong()), style = MaterialTheme.typography.labelMedium)
+                Text(formatDurationMs(playback.durationMs), style = MaterialTheme.typography.labelMedium)
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "播放倍速",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                speeds.forEach { spd ->
+                    val selected = kotlin.math.abs(playback.playbackSpeed - spd) < 0.05f
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSetSpeed(spd) },
+                        label = { Text("${trimSpeed(spd)}x", maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = if (isTc) "睡眠定時關閉" else "睡眠定时关闭",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val options = listOf(
+                    SleepTimerOption.OFF to (if (isTc) "關閉" else "关闭"),
+                    SleepTimerOption.MIN_15 to "15m",
+                    SleepTimerOption.MIN_30 to "30m",
+                    SleepTimerOption.MIN_45 to "45m",
+                    SleepTimerOption.MIN_60 to "60m",
+                    SleepTimerOption.END_OF_CHAPTER to "本章"
+                )
+                options.forEach { (opt, label) ->
+                    FilterChip(
+                        selected = playback.sleepOption == opt,
+                        onClick = { onSetSleepTimer(opt) },
+                        label = { Text(label, maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (isTc) "播完自動連播下一章" else "播完自动连播下一章",
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Switch(
+                    checked = settings.autoContinueNextChapter,
+                    onCheckedChange = onToggleAutoContinue
+                )
+            }
+        }
+    }
+}
+
+private fun formatDurationMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return "%d:%02d".format(min, sec)
+}
+
+private fun trimSpeed(speed: Float): String {
+    return if (speed == speed.toInt().toFloat()) {
+        "${speed.toInt()}.0"
+    } else {
+        speed.toString().trimEnd('0').trimEnd('.')
+    }
+}

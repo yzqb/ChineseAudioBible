@@ -1,0 +1,21 @@
+# Data pipeline large artifacts & intermediates
+data-pipeline/data/
+data-pipeline/output/*.zip
+
+# Android build & local secrets
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore/
+android/keystore.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db

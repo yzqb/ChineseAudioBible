@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Open Bible book silhouette -->
+    <path
+        android:fillColor="#FFF8EE"
+        android:pathData="M28,36 C36,33 46,35 53,40 L53,74 C46,69 36,68 28,71 Z" />
+    <path
+        android:fillColor="#F5DFC0"
+        android:pathData="M80,36 C72,33 62,35 55,40 L55,74 C62,69 72,68 80,71 Z" />
+    <!-- Warm acoustic wave accent above the spine -->
+    <path
+        android:strokeColor="#FFF8EE"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:pathData="M45,27 Q54,20 63,27" />
+    <path
+        android:strokeColor="#F5DFC0"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:pathData="M49,32 Q54,28 59,32" />
+</vector>
