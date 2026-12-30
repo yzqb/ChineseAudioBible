@@ -7,6 +7,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -40,7 +43,14 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.sin
@@ -307,5 +317,103 @@ fun WavyMediaScrubber(
             size = Size(tw, th),
             cornerRadius = CornerRadius(tw / 2f, tw / 2f)
         )
+    }
+}
+
+/**
+ * True CJK inter-character full justification in pure Jetpack Compose (works on all Android API 26+).
+ * Preserves native line-breaking (Chinese punctuation kinsoku), proper-name underlines,
+ * Selah styling, and footnote superscripts while aligning every interior line to a crisp right edge.
+ */
+@Composable
+fun JustifiedScriptureText(
+    text: AnnotatedString,
+    fontSize: TextUnit,
+    lineHeight: TextUnit,
+    color: Color,
+    justify: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    val baseStyle = TextStyle(
+        fontSize = fontSize,
+        lineHeight = lineHeight,
+        color = color
+    )
+    if (!justify) {
+        Text(
+            text = text,
+            style = baseStyle,
+            modifier = modifier.fillMaxWidth()
+        )
+        return
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val maxWidthPx = constraints.maxWidth
+        if (maxWidthPx <= 0) {
+            Text(text = text, style = baseStyle, modifier = Modifier.fillMaxWidth())
+        } else {
+            val textMeasurer = rememberTextMeasurer()
+            val density = LocalDensity.current
+            val layout = remember(text, baseStyle, maxWidthPx) {
+                textMeasurer.measure(
+                    text = text,
+                    style = baseStyle,
+                    constraints = Constraints(maxWidth = maxWidthPx)
+                )
+            }
+            if (layout.lineCount <= 1) {
+                Text(text = text, style = baseStyle, modifier = Modifier.fillMaxWidth())
+            } else {
+                val lines = remember(layout, text, density, maxWidthPx, fontSize) {
+                    val charPx = with(density) { fontSize.toPx() }
+                    buildList {
+                        for (i in 0 until layout.lineCount) {
+                            val start = layout.getLineStart(i)
+                            val rawEnd = layout.getLineEnd(i, visibleEnd = true)
+                            if (rawEnd <= start) continue
+                            val rawLine = text.subSequence(start, rawEnd)
+                            val isHardEnd = (i == layout.lineCount - 1) ||
+                                (rawEnd < text.length && text[rawEnd] == '\n')
+                            if (isHardEnd || rawLine.length < 4) {
+                                add(rawLine)
+                            } else {
+                                val lineWidthPx = layout.getLineRight(i) - layout.getLineLeft(i)
+                                val remainingPx = (maxWidthPx.toFloat() - lineWidthPx).coerceAtLeast(0f)
+                                if (remainingPx > 1f && remainingPx < charPx * 2.5f) {
+                                    val extraSp = with(density) {
+                                        ((remainingPx * 0.96f) / (rawLine.length - 1)).toSp()
+                                    }
+                                    add(
+                                        buildAnnotatedString {
+                                            append(rawLine)
+                                            addStyle(
+                                                SpanStyle(letterSpacing = extraSp),
+                                                start = 0,
+                                                end = rawLine.length - 1
+                                            )
+                                        }
+                                    )
+                                } else {
+                                    add(rawLine)
+                                }
+                            }
+                        }
+                    }
+                }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    lines.forEach { line ->
+                        Text(
+                            text = line,
+                            style = baseStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
     }
 }

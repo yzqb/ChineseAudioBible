@@ -26,10 +26,10 @@ enum class AudioDownloadSource {
     GH_PROXY
 }
 
-enum class PageMarginSize(val dp: Int) {
-    NARROW(28),
-    MEDIUM(38),
-    WIDE(50);
+enum class PageMarginSize(val startDp: Int, val endDp: Int) {
+    NARROW(26, 16),
+    MEDIUM(34, 22),
+    WIDE(46, 34);
 
     fun label(isTraditional: Boolean): String = when (this) {
         NARROW -> "窄"

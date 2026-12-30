@@ -273,27 +273,31 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         player.togglePlayPause(bid, st.currentChapter, settings.value.isTraditional)
     }
 
-    fun playFromVerse(verse: Verse) {
+    fun playFromVerse(verse: Verse, forcePlay: Boolean = false) {
         clearHighlightedVerse()
         viewModelScope.launch {
             prefs.savePlaybackLocation(verse.bookId, verse.chapter, verse.verse, verse.startMs)
         }
+        val shouldAutoPlay = forcePlay || playbackState.value.isPlaying
         player.playChapterOrSeek(
             bookId = verse.bookId,
             chapter = verse.chapter,
             seekMs = verse.startMs,
-            isTraditional = settings.value.isTraditional
+            isTraditional = settings.value.isTraditional,
+            autoPlay = shouldAutoPlay
         )
     }
 
-    fun playFromSuperscription(info: ChapterInfo) {
+    fun playFromSuperscription(info: ChapterInfo, forcePlay: Boolean = false) {
         clearHighlightedVerse()
         val start = info.superscriptionStartMs ?: 0L
+        val shouldAutoPlay = forcePlay || playbackState.value.isPlaying
         player.playChapterOrSeek(
             bookId = info.bookId,
             chapter = info.chapter,
             seekMs = start,
-            isTraditional = settings.value.isTraditional
+            isTraditional = settings.value.isTraditional,
+            autoPlay = shouldAutoPlay
         )
     }
 

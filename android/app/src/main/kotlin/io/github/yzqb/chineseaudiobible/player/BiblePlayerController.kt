@@ -140,7 +140,8 @@ class BiblePlayerController(
         bookId: Int,
         chapter: Int,
         seekMs: Long? = null,
-        isTraditional: Boolean
+        isTraditional: Boolean,
+        autoPlay: Boolean = true
     ) {
         scope.launch {
             val uri = audioPackManager.getChapterAudioUri(bookId, chapter)
@@ -151,6 +152,7 @@ class BiblePlayerController(
             val mc = ensureConnected()
             val cur = _state.value
             val sameChapter = cur.playingBookId == bookId && cur.playingChapter == chapter && mc.mediaItemCount > 0
+            val targetMs = (seekMs ?: 0L).coerceAtLeast(0L)
 
             if (!sameChapter) {
                 loadChapterMetadata(bookId, chapter)
@@ -173,21 +175,44 @@ class BiblePlayerController(
                     .build()
 
                 val chInfo = bibleDatabase.getChapterInfo(bookId, chapter)
-                mc.setMediaItem(item, seekMs ?: 0L)
+                mc.playWhenReady = autoPlay
+                mc.setMediaItem(item, targetMs)
                 mc.prepare()
+                val active = VerseTimestampLocator.locateActiveVerse(
+                    positionMs = targetMs,
+                    spans = cachedSpans,
+                    superscriptionStartMs = cachedSupStart,
+                    superscriptionEndMs = cachedSupEnd
+                )
                 _state.update {
                     it.copy(
                         playingBookId = bookId,
                         playingChapter = chapter,
-                        positionMs = seekMs ?: 0L,
-                        durationMs = chInfo?.durationMs ?: 0L
+                        positionMs = targetMs,
+                        durationMs = chInfo?.durationMs ?: 0L,
+                        activeVerse = active,
+                        isPlaying = autoPlay
                     )
                 }
             } else if (seekMs != null) {
-                mc.seekTo(seekMs.coerceAtLeast(0L))
+                mc.seekTo(targetMs)
+                val active = VerseTimestampLocator.locateActiveVerse(
+                    positionMs = targetMs,
+                    spans = cachedSpans,
+                    superscriptionStartMs = cachedSupStart,
+                    superscriptionEndMs = cachedSupEnd
+                )
+                _state.update {
+                    it.copy(
+                        positionMs = targetMs,
+                        activeVerse = active
+                    )
+                }
             }
 
-            mc.play()
+            if (autoPlay) {
+                mc.play()
+            }
             persistCurrentPosition()
         }
     }

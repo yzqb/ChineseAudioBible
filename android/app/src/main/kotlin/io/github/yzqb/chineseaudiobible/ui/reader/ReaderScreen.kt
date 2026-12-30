@@ -139,6 +139,7 @@ import io.github.yzqb.chineseaudiobible.player.PlaybackUiState
 import io.github.yzqb.chineseaudiobible.player.SleepTimerMode
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
 import io.github.yzqb.chineseaudiobible.ui.components.ExpressiveConnectedButtonGroup
+import io.github.yzqb.chineseaudiobible.ui.components.JustifiedScriptureText
 import io.github.yzqb.chineseaudiobible.ui.components.WavyMediaScrubber
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -384,10 +385,15 @@ fun ReaderScreen(
             )
         }
     ) { innerPadding ->
-        val animatedHorizontalMargin by animateDpAsState(
-            targetValue = settings.pageMargin.dp.dp,
+        val animatedStartMargin by animateDpAsState(
+            targetValue = settings.pageMargin.startDp.dp,
             animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-            label = "reader_margin"
+            label = "reader_start_margin"
+        )
+        val animatedEndMargin by animateDpAsState(
+            targetValue = settings.pageMargin.endDp.dp,
+            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+            label = "reader_end_margin"
         )
         Box(
             modifier = Modifier
@@ -469,7 +475,7 @@ fun ReaderScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = animatedHorizontalMargin)
+                            .padding(start = animatedStartMargin, end = animatedEndMargin)
                     ) {
                         readerState.chapterInfo?.sectionHeader(isTc)?.let { hdr ->
                             Text(
@@ -541,7 +547,7 @@ fun ReaderScreen(
                             color = bg,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = animatedHorizontalMargin)
+                                .padding(start = animatedStartMargin, end = animatedEndMargin)
                                 .padding(bottom = 12.dp)
                         ) {
                             Row(
@@ -579,7 +585,8 @@ fun ReaderScreen(
                         verse = verse,
                         books = readerState.books,
                         settings = settings,
-                        horizontalMargin = animatedHorizontalMargin,
+                        startMargin = animatedStartMargin,
+                        endMargin = animatedEndMargin,
                         isActive = isActive,
                         isSearchHighlighted = isSearchHighlighted,
                         isBookmarked = isBookmarked,
@@ -605,7 +612,7 @@ fun ReaderScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = animatedHorizontalMargin)
+                            .padding(start = animatedStartMargin, end = animatedEndMargin)
                             .padding(top = 20.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -735,7 +742,7 @@ fun ReaderScreen(
                     modifier = Modifier.clickable {
                         selectedVerseForActions = null
                         autoScrollPausedByDrag = false
-                        viewModel.playFromVerse(verse)
+                        viewModel.playFromVerse(verse, forcePlay = true)
                     }
                 )
                 ListItem(
@@ -837,7 +844,8 @@ private fun VerseItemRow(
     verse: Verse,
     books: List<Book>,
     settings: AppSettings,
-    horizontalMargin: Dp,
+    startMargin: Dp,
+    endMargin: Dp,
     isActive: Boolean,
     isSearchHighlighted: Boolean,
     isBookmarked: Boolean,
@@ -899,7 +907,7 @@ private fun VerseItemRow(
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(start = horizontalMargin, end = horizontalMargin, bottom = 5.dp)
+                        modifier = Modifier.padding(start = startMargin, end = endMargin, bottom = 5.dp)
                     ) {
                         targets.forEach { target ->
                             Surface(
@@ -932,7 +940,7 @@ private fun VerseItemRow(
                         text = xref,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                        modifier = Modifier.padding(start = horizontalMargin, end = horizontalMargin, bottom = 4.dp)
+                        modifier = Modifier.padding(start = startMargin, end = endMargin, bottom = 4.dp)
                     )
                 }
             }
@@ -943,11 +951,11 @@ private fun VerseItemRow(
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.padding(start = horizontalMargin, end = horizontalMargin, bottom = 2.dp)
+                modifier = Modifier.padding(start = startMargin, end = endMargin, bottom = 2.dp)
             )
         }
 
-        // Full-width clickable row: body text is strictly symmetric (left == right == horizontalMargin),
+        // Full-width clickable row: optically balanced margins + CJK full justification,
         // while the verse number hangs cleanly in the upper-left margin without displacing line 1.
         Box(
             modifier = Modifier
@@ -961,7 +969,10 @@ private fun VerseItemRow(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .padding(horizontal = (horizontalMargin - 8.dp).coerceAtLeast(4.dp))
+                        .padding(
+                            start = (startMargin - 8.dp).coerceAtLeast(4.dp),
+                            end = (endMargin - 8.dp).coerceAtLeast(4.dp)
+                        )
                         .clip(RoundedCornerShape(16.dp))
                         .background(containerColor)
                 )
@@ -971,7 +982,7 @@ private fun VerseItemRow(
                 horizontalAlignment = Alignment.End,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .width((horizontalMargin - 10.dp).coerceAtLeast(18.dp))
+                    .width((startMargin - 10.dp).coerceAtLeast(16.dp))
                     .padding(top = 9.dp)
             ) {
                 Text(
@@ -999,17 +1010,18 @@ private fun VerseItemRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
-                        start = if (verse.isPoetry) (horizontalMargin + 12.dp) else horizontalMargin,
-                        end = horizontalMargin,
+                        start = if (verse.isPoetry) (startMargin + 12.dp) else startMargin,
+                        end = endMargin,
                         top = 7.dp,
                         bottom = 7.dp
                     )
             ) {
-                Text(
+                JustifiedScriptureText(
                     text = annotated,
                     fontSize = settings.fontSizeSp.sp,
                     lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    justify = !verse.isPoetry
                 )
                 if (verse.footnotes(isTc).isNotEmpty()) {
                     TextButton(
@@ -1130,7 +1142,7 @@ private fun FloatingAudioPlayerDock(
                             color = MaterialTheme.colorScheme.primaryContainer
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -1141,11 +1153,14 @@ private fun FloatingAudioPlayerDock(
                                 )
                                 Spacer(Modifier.width(3.dp))
                                 Text(
-                                    text = if (isTraditional) "回到朗讀" else "回到朗读",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = if (isTraditional) "回到朗讀位置" else "回到朗读位置",
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }

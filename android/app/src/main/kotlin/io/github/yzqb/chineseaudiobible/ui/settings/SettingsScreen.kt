@@ -84,6 +84,7 @@ import io.github.yzqb.chineseaudiobible.data.model.PageMarginSize
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
 import io.github.yzqb.chineseaudiobible.ui.components.ExpressiveConnectedButtonGroup
+import io.github.yzqb.chineseaudiobible.ui.components.JustifiedScriptureText
 import io.github.yzqb.chineseaudiobible.ui.reader.RichScriptureParser
 import kotlin.math.abs
 import kotlin.math.round
@@ -302,10 +303,15 @@ fun SettingsScreen(
                         }
                         Spacer(Modifier.height(6.dp))
 
-                        val previewPad by animateDpAsState(
-                            targetValue = (settings.pageMargin.dp - 8).coerceAtLeast(20).dp,
+                        val previewStartPad by animateDpAsState(
+                            targetValue = (settings.pageMargin.startDp - 6).coerceAtLeast(18).dp,
                             animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                            label = "preview_margin"
+                            label = "preview_start_margin"
+                        )
+                        val previewEndPad by animateDpAsState(
+                            targetValue = (settings.pageMargin.endDp - 6).coerceAtLeast(10).dp,
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                            label = "preview_end_margin"
                         )
                         val verseNumColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
                         val previewSampleText = if (isTc) {
@@ -331,17 +337,19 @@ fun SettingsScreen(
                                     color = verseNumColor,
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
-                                        .width((previewPad - 6.dp).coerceAtLeast(14.dp))
+                                        .width((previewStartPad - 6.dp).coerceAtLeast(12.dp))
                                         .padding(top = 2.dp),
                                     textAlign = androidx.compose.ui.text.style.TextAlign.End
                                 )
-                                Text(
-                                    text = previewSampleText,
+                                JustifiedScriptureText(
+                                    text = androidx.compose.ui.text.AnnotatedString(previewSampleText),
                                     fontSize = settings.fontSizeSp.sp,
                                     lineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    justify = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = previewPad)
+                                        .padding(start = previewStartPad, end = previewEndPad)
                                 )
                             }
                         }
