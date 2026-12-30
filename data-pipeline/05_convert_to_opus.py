@@ -101,7 +101,7 @@ def main() -> None:
     t0 = time.time()
     AUDIO_REPO_DIR.mkdir(parents=True, exist_ok=True)
     # Clean any stale files in audio/
-    for old in AUDIO_REPO_DIR.glob("*.opus"):
+    for old in AUDIO_REPO_DIR.rglob("*.opus"):
         old.unlink()
 
     with tempfile.TemporaryDirectory(prefix="bible_mp3_extract_") as tmp_str:
@@ -114,7 +114,11 @@ def main() -> None:
                         continue
                     extracted = Path(zf.extract(name, tmp_dir))
                     stem = Path(name).stem
-                    opus_path = AUDIO_REPO_DIR / f"{stem}.opus"
+                    book_str = stem.split("_")[0]
+                    sub = "ot" if int(book_str) <= 39 else "nt"
+                    dest_dir = AUDIO_REPO_DIR / sub / book_str
+                    dest_dir.mkdir(parents=True, exist_ok=True)
+                    opus_path = dest_dir / f"{stem}.opus"
                     tasks.append((extracted, opus_path, stem))
 
         total = len(tasks)
@@ -144,7 +148,7 @@ def main() -> None:
                         flush=True,
                     )
 
-    all_opus = sorted(AUDIO_REPO_DIR.glob("*.opus"))
+    all_opus = sorted(AUDIO_REPO_DIR.rglob("*.opus"))
     assert len(all_opus) == 1189, f"Expected 1189 opus files, got {len(all_opus)}"
     ot_files = [f for f in all_opus if 1 <= int(f.stem.split("_")[0]) <= 39]
     nt_files = [f for f in all_opus if 40 <= int(f.stem.split("_")[0]) <= 66]

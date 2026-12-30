@@ -57,7 +57,10 @@ object AudioPackConfig {
     }
 
     fun candidateChapterUrls(canonicalFileName: String, source: AudioDownloadSource): List<String> {
-        val rawUrl = "$GITHUB_RAW_AUDIO_BASE/$canonicalFileName"
+        val bookId = AudioFileMapper.parseBookIdFromCanonical(canonicalFileName) ?: 1
+        val testamentDir = if (bookId <= 39) "ot" else "nt"
+        val bookDir = "%02d".format(bookId)
+        val rawUrl = "$GITHUB_RAW_AUDIO_BASE/$testamentDir/$bookDir/$canonicalFileName"
         return when (source) {
             AudioDownloadSource.GITHUB -> listOf(rawUrl)
             AudioDownloadSource.GH_PROXY -> GH_PROXY_PREFIXES.map { "$it$rawUrl" }
