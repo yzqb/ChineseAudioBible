@@ -44,6 +44,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +59,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -70,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.yzqb.chineseaudiobible.data.model.AppSettings
 import io.github.yzqb.chineseaudiobible.data.model.BookmarkItem
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
+import io.github.yzqb.chineseaudiobible.ui.components.SwipeableSnackbarHost
 import kotlinx.coroutines.launch
 
 @OptIn(
@@ -104,11 +107,15 @@ fun BookmarksScreen(
         exitSelectionMode()
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        snackbarHost = { SwipeableSnackbarHost(snackbarHostState) },
         topBar = {
             if (selectionMode) {
                 TopAppBar(
+                    scrollBehavior = scrollBehavior,
                     navigationIcon = {
                         IconButton(onClick = { exitSelectionMode() }) {
                             Icon(Icons.Rounded.Close, contentDescription = "取消")
@@ -147,6 +154,7 @@ fun BookmarksScreen(
                 )
             } else {
                 TopAppBar(
+                    scrollBehavior = scrollBehavior,
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
@@ -184,10 +192,13 @@ fun BookmarksScreen(
             val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
 
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentPadding = PaddingValues(16.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = innerPadding.calculateTopPadding() + 12.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 24.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(bookmarks, key = { it.id }) { item ->

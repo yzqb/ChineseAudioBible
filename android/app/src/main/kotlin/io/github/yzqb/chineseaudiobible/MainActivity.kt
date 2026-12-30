@@ -16,11 +16,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutLinearInEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -28,6 +25,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -117,14 +116,15 @@ private fun isReduceMotionEnabled(context: Context): Boolean {
 
 class MainActivity : ComponentActivity() {
 
+    private var hasRequestedNotificationPermission = false
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* Media playback works regardless; granting enables pull-down media controls on Android 13+ */ }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-
+    private fun requestNotificationPermissionIfNeeded() {
+        if (hasRequestedNotificationPermission) return
+        hasRequestedNotificationPermission = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 this,
@@ -134,6 +134,12 @@ class MainActivity : ComponentActivity() {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+    }
+
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
 
         setContent {
             val vm: BibleViewModel = viewModel()
@@ -155,67 +161,6 @@ class MainActivity : ComponentActivity() {
             var swipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
             var deviceCorners by remember { mutableStateOf(DeviceCornerRadiiDp()) }
 
-            fun openDestination(target: AppDestination) {
-                if (target == AppDestination.READER) return
-                deviceCorners = readDeviceCornerRadiiDp(view, density, layoutDirection)
-                isCommittingExit = false
-                destination = target
-                renderedOverlay = target
-                scope.launch {
-                    backProgress.snapTo(0f)
-                    commitExitProgress.snapTo(0f)
-                    backYShiftPx.snapTo(0f)
-                    if (isReduceMotionEnabled(context)) {
-                        enterProgress.snapTo(1f)
-                    } else {
-                        enterProgress.snapTo(0f)
-                        enterProgress.animateTo(
-                            targetValue = 1f,
-                            animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing)
-                        )
-                    }
-                }
-            }
-
-            fun commitCloseOverlay(fromPredictiveGesture: Boolean) {
-                if (isCommittingExit || renderedOverlay == null) return
-                isCommittingExit = true
-                destination = AppDestination.READER
-                scope.launch {
-                    if (isReduceMotionEnabled(context)) {
-                        renderedOverlay = null
-                        enterProgress.snapTo(0f)
-                        backProgress.snapTo(0f)
-                        commitExitProgress.snapTo(0f)
-                        backYShiftPx.snapTo(0f)
-                        isCommittingExit = false
-                        return@launch
-                    }
-                    if (!fromPredictiveGesture) {
-                        deviceCorners = readDeviceCornerRadiiDp(view, density, layoutDirection)
-                        swipeEdge = BackEventCompat.EDGE_LEFT
-                    } else if (backProgress.value < 0.45f) {
-                        // Absorb fast fling velocity by briefly animating toward preview state
-                        launch {
-                            backProgress.animateTo(
-                                targetValue = 0.55f,
-                                animationSpec = tween(durationMillis = 70, easing = FastOutSlowInEasing)
-                            )
-                        }
-                    }
-                    commitExitProgress.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = 170, easing = FastOutLinearInEasing)
-                    )
-                    renderedOverlay = null
-                    enterProgress.snapTo(0f)
-                    backProgress.snapTo(0f)
-                    commitExitProgress.snapTo(0f)
-                    backYShiftPx.snapTo(0f)
-                    isCommittingExit = false
-                }
-            }
-
             // Restore renderedOverlay if activity was recreated while on a secondary destination
             LaunchedEffect(destination) {
                 if (destination != AppDestination.READER && renderedOverlay == null) {
@@ -233,6 +178,70 @@ class MainActivity : ComponentActivity() {
                 useDynamicColor = settings.useDynamicColor,
                 paletteStyle = settings.paletteStyle
             ) {
+                val fastSpatial = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+                val fastEffects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+
+                fun openDestination(target: AppDestination) {
+                    if (target == AppDestination.READER) return
+                    deviceCorners = readDeviceCornerRadiiDp(view, density, layoutDirection)
+                    isCommittingExit = false
+                    destination = target
+                    renderedOverlay = target
+                    scope.launch {
+                        backProgress.snapTo(0f)
+                        commitExitProgress.snapTo(0f)
+                        backYShiftPx.snapTo(0f)
+                        if (isReduceMotionEnabled(context)) {
+                            enterProgress.snapTo(1f)
+                        } else {
+                            enterProgress.snapTo(0f)
+                            enterProgress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = fastSpatial
+                            )
+                        }
+                    }
+                }
+
+                fun commitCloseOverlay(fromPredictiveGesture: Boolean) {
+                    if (isCommittingExit || renderedOverlay == null) return
+                    isCommittingExit = true
+                    destination = AppDestination.READER
+                    scope.launch {
+                        if (isReduceMotionEnabled(context)) {
+                            renderedOverlay = null
+                            enterProgress.snapTo(0f)
+                            backProgress.snapTo(0f)
+                            commitExitProgress.snapTo(0f)
+                            backYShiftPx.snapTo(0f)
+                            isCommittingExit = false
+                            return@launch
+                        }
+                        if (!fromPredictiveGesture) {
+                            deviceCorners = readDeviceCornerRadiiDp(view, density, layoutDirection)
+                            swipeEdge = BackEventCompat.EDGE_LEFT
+                        } else if (backProgress.value < 0.45f) {
+                            // Absorb fast fling velocity by briefly animating toward preview state
+                            launch {
+                                backProgress.animateTo(
+                                    targetValue = 0.55f,
+                                    animationSpec = fastSpatial
+                                )
+                            }
+                        }
+                        commitExitProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = fastEffects
+                        )
+                        renderedOverlay = null
+                        enterProgress.snapTo(0f)
+                        backProgress.snapTo(0f)
+                        commitExitProgress.snapTo(0f)
+                        backYShiftPx.snapTo(0f)
+                        isCommittingExit = false
+                    }
+                }
+
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val screenWidthPx = with(density) { maxWidth.toPx() }
                     val screenHeightPx = with(density) { maxHeight.toPx() }
@@ -271,6 +280,7 @@ class MainActivity : ComponentActivity() {
                         ReaderScreen(
                             viewModel = vm,
                             isForeground = destination == AppDestination.READER && renderedOverlay == null,
+                            onRequestNotificationPermission = { requestNotificationPermissionIfNeeded() },
                             onOpenSearch = { openDestination(AppDestination.SEARCH) },
                             onOpenBookmarks = { openDestination(AppDestination.BOOKMARKS) },
                             onOpenSettings = { openDestination(AppDestination.SETTINGS) }

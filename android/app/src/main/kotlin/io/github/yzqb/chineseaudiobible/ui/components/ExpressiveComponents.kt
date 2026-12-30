@@ -17,10 +17,16 @@ import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,9 +46,12 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
@@ -56,6 +65,33 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.sin
+
+/**
+ * Material 3 SnackbarHost supporting native horizontal swipe-to-dismiss (left or right).
+ */
+@Composable
+fun SwipeableSnackbarHost(
+    hostState: SnackbarHostState,
+    modifier: Modifier = Modifier
+) {
+    SnackbarHost(
+        hostState = hostState,
+        modifier = modifier
+    ) { data ->
+        key(data) {
+            val dismissState = rememberSwipeToDismissBoxState()
+            SwipeToDismissBox(
+                state = dismissState,
+                onDismiss = { data.dismiss() },
+                enableDismissFromStartToEnd = true,
+                enableDismissFromEndToStart = true,
+                backgroundContent = {}
+            ) {
+                Snackbar(snackbarData = data)
+            }
+        }
+    }
+}
 
 /**
  * Material 3 Expressive connected toggle button group with shape-morphing checked/pressed corners.
@@ -168,10 +204,26 @@ fun WavyMediaScrubber(
     val resumeUpThresholdPx = with(density) { 40.dp.toPx() }
     val horizontalPadPx = with(density) { 8.dp.toPx() }
 
+    val semanticDisplayedMs = if (isScrubbing && !isCancelled) scrubMs else positionMs
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(36.dp)
+            .semantics {
+                val maxMs = durationMs.coerceAtLeast(1L).toFloat()
+                progressBarRangeInfo = ProgressBarRangeInfo(
+                    current = semanticDisplayedMs.toFloat().coerceIn(0f, maxMs),
+                    range = 0f..maxMs
+                )
+                setProgress { target ->
+                    if (enabled && durationMs > 0L) {
+                        onSeekCommit(target.toLong().coerceIn(0L, durationMs))
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 awaitEachGesture {

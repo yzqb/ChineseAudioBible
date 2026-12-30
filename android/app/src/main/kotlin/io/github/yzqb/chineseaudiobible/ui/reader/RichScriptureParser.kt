@@ -33,9 +33,11 @@ object RichScriptureParser {
 
     fun parseSegments(rich: String, isTraditional: Boolean = false): List<RichSegment> {
         val normalized = rich.replace("[[", "").replace("]]", "")
+        val matches = TOKEN_REGEX.findAll(normalized).toList()
+        val totalFootnotes = matches.count { it.groups[3] != null }
         val result = mutableListOf<RichSegment>()
         var cursor = 0
-        for (m in TOKEN_REGEX.findAll(normalized)) {
+        for (m in matches) {
             if (m.range.first > cursor) {
                 result.add(RichSegment(RichSegmentType.PLAIN, normalized.substring(cursor, m.range.first)))
             }
@@ -49,7 +51,8 @@ object RichScriptureParser {
                 m.groups[3] != null -> {
                     val idx = m.groupValues[3].toIntOrNull() ?: 0
                     val prefix = if (isTraditional) "註" else "注"
-                    result.add(RichSegment(RichSegmentType.FOOTNOTE_REF, "$prefix${idx + 1}", idx))
+                    val label = if (totalFootnotes <= 1) prefix else "$prefix${idx + 1}"
+                    result.add(RichSegment(RichSegmentType.FOOTNOTE_REF, label, idx))
                 }
             }
             cursor = m.range.last + 1

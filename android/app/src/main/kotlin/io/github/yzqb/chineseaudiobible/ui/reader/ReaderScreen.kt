@@ -12,6 +12,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -57,7 +58,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmarks
@@ -96,9 +99,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
-import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
@@ -106,11 +110,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -128,9 +133,14 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -139,6 +149,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.yzqb.chineseaudiobible.audio.PackStatus
 import io.github.yzqb.chineseaudiobible.data.model.AppSettings
 import io.github.yzqb.chineseaudiobible.data.model.Book
 import io.github.yzqb.chineseaudiobible.data.model.PageMarginSize
@@ -149,6 +160,7 @@ import io.github.yzqb.chineseaudiobible.player.SleepTimerMode
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
 import io.github.yzqb.chineseaudiobible.ui.components.ExpressiveConnectedButtonGroup
 import io.github.yzqb.chineseaudiobible.ui.components.JustifiedScriptureText
+import io.github.yzqb.chineseaudiobible.ui.components.SwipeableSnackbarHost
 import io.github.yzqb.chineseaudiobible.ui.components.WavyMediaScrubber
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -168,6 +180,7 @@ import kotlin.math.roundToInt
 fun ReaderScreen(
     viewModel: BibleViewModel,
     isForeground: Boolean = true,
+    onRequestNotificationPermission: () -> Unit = {},
     onOpenSearch: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenSettings: () -> Unit
@@ -176,18 +189,50 @@ fun ReaderScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val otPackStatus by viewModel.otPackStatus.collectAsStateWithLifecycle()
+    val ntPackStatus by viewModel.ntPackStatus.collectAsStateWithLifecycle()
 
     val isTc = settings.isTraditional
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val haptic = LocalHapticFeedback.current
 
     var showBookPicker by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showSleepSheet by remember { mutableStateOf(false) }
     var selectedVerseForActions by remember { mutableStateOf<Verse?>(null) }
     var selectedFootnotesVerse by remember { mutableStateOf<Verse?>(null) }
+    var missingAudioSnackbarTestament by remember { mutableStateOf<Testament?>(null) }
+    var playerDockHeightPx by remember { mutableIntStateOf(0) }
+
+    val prevChapterTarget = remember(
+        readerState.books,
+        readerState.currentBook,
+        readerState.currentChapter,
+        isTc
+    ) {
+        resolvePreviousChapterTarget(
+            books = readerState.books,
+            currentBook = readerState.currentBook,
+            currentChapter = readerState.currentChapter,
+            isTraditional = isTc
+        )
+    }
+    val nextChapterTarget = remember(
+        readerState.books,
+        readerState.currentBook,
+        readerState.currentChapter,
+        isTc
+    ) {
+        resolveNextChapterTarget(
+            books = readerState.books,
+            currentBook = readerState.currentBook,
+            currentChapter = readerState.currentChapter,
+            isTraditional = isTc
+        )
+    }
 
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
     var autoScrollPausedByDrag by remember { mutableStateOf(false) }
@@ -266,18 +311,99 @@ fun ReaderScreen(
         }
     }
 
-    val isActiveVerseVisible by remember(listState, activeVerseTargetIndex) {
-        derivedStateOf {
-            val target = activeVerseTargetIndex ?: return@derivedStateOf true
-            val visible = listState.layoutInfo.visibleItemsInfo
-            if (visible.isEmpty()) return@derivedStateOf true
-            visible.any { it.index == target }
+    // Boundary overscroll pull-to-chapter (only activates when a new drag starts at the top or bottom)
+    var dragStartedAtTop by remember { mutableStateOf(false) }
+    var dragStartedAtBottom by remember { mutableStateOf(false) }
+    var topPullPx by remember { mutableFloatStateOf(0f) }
+    var bottomPullPx by remember { mutableFloatStateOf(0f) }
+    var pullHapticFired by remember { mutableStateOf(false) }
+    val pullThresholdPx = with(density) { 76.dp.toPx() }
+    val maxPullPx = with(density) { 128.dp.toPx() }
+    val prevTargetState by rememberUpdatedState(prevChapterTarget)
+    val nextTargetState by rememberUpdatedState(nextChapterTarget)
+
+    val overscrollChapterConnection = remember(pullThresholdPx, maxPullPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (topPullPx > 0f && available.y < 0f) {
+                    val consume = available.y.coerceAtLeast(-topPullPx / 0.45f)
+                    topPullPx = (topPullPx + consume * 0.45f).coerceAtLeast(0f)
+                    if (topPullPx < pullThresholdPx) pullHapticFired = false
+                    return Offset(0f, consume)
+                }
+                if (bottomPullPx > 0f && available.y > 0f) {
+                    val consume = available.y.coerceAtMost(bottomPullPx / 0.45f)
+                    bottomPullPx = (bottomPullPx - consume * 0.45f).coerceAtLeast(0f)
+                    if (bottomPullPx < pullThresholdPx) pullHapticFired = false
+                    return Offset(0f, consume)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (available.y > 0f && dragStartedAtTop && !listState.canScrollBackward && prevTargetState != null) {
+                    topPullPx = (topPullPx + available.y * 0.45f).coerceAtMost(maxPullPx)
+                    if (topPullPx >= pullThresholdPx && !pullHapticFired) {
+                        pullHapticFired = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    return Offset(0f, available.y)
+                }
+                if (available.y < 0f && dragStartedAtBottom && !listState.canScrollForward && nextTargetState != null) {
+                    bottomPullPx = (bottomPullPx + (-available.y) * 0.45f).coerceAtMost(maxPullPx)
+                    if (bottomPullPx >= pullThresholdPx && !pullHapticFired) {
+                        pullHapticFired = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
         }
     }
 
     LaunchedEffect(isDragged) {
-        if (isDragged && isPlayingCurrentChapter) {
-            autoScrollPausedByDrag = true
+        if (isDragged) {
+            dragStartedAtTop = !listState.canScrollBackward
+            dragStartedAtBottom = !listState.canScrollForward
+            pullHapticFired = false
+            if (isPlayingCurrentChapter) {
+                autoScrollPausedByDrag = true
+            }
+        } else {
+            val triggerPrev = topPullPx >= pullThresholdPx && prevChapterTarget != null
+            val triggerNext = bottomPullPx >= pullThresholdPx && nextChapterTarget != null
+            topPullPx = 0f
+            bottomPullPx = 0f
+            dragStartedAtTop = false
+            dragStartedAtBottom = false
+            pullHapticFired = false
+            if (triggerPrev) {
+                viewModel.goToPreviousChapter(syncAudio = false)
+            } else if (triggerNext) {
+                viewModel.goToNextChapter(syncAudio = false)
+            }
+        }
+    }
+
+    val isActiveVerseVisible by remember(listState, activeVerseTargetIndex, isPlayerDockVisible, playerDockHeightPx) {
+        derivedStateOf {
+            val target = activeVerseTargetIndex ?: return@derivedStateOf true
+            val layoutInfo = listState.layoutInfo
+            val item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
+                ?: return@derivedStateOf false
+            val minVisiblePx = with(density) { 120.dp.toPx() }.toInt()
+            val dockPx = if (isPlayerDockVisible) playerDockHeightPx else 0
+            val safeBottom = (layoutInfo.viewportEndOffset - dockPx).coerceAtLeast(minVisiblePx)
+            val itemTop = item.offset
+            val itemBottom = item.offset + item.size
+            itemBottom > layoutInfo.viewportStartOffset && itemTop < safeBottom
         }
     }
 
@@ -293,10 +419,30 @@ fun ReaderScreen(
             val label = testament.label(isTc)
             val msg = if (isTc) "尚未下載${label}音訊包" else "尚未下载${label}音频包"
             val action = if (isTc) "去下載" else "去下载"
-            val res = snackbarHostState.showSnackbar(msg, actionLabel = action)
+            missingAudioSnackbarTestament = testament
+            val res = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = action,
+                duration = SnackbarDuration.Long
+            )
+            if (missingAudioSnackbarTestament == testament) {
+                missingAudioSnackbarTestament = null
+            }
             if (res == SnackbarResult.ActionPerformed) {
                 onOpenSettings()
             }
+        }
+    }
+
+    LaunchedEffect(otPackStatus, ntPackStatus, readerState.hasCurrentChapterAudio) {
+        val pending = missingAudioSnackbarTestament ?: return@LaunchedEffect
+        val installed = when (pending) {
+            Testament.OT -> otPackStatus is PackStatus.Installed
+            Testament.NT -> ntPackStatus is PackStatus.Installed
+        }
+        if (installed || readerState.hasCurrentChapterAudio) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            missingAudioSnackbarTestament = null
         }
     }
 
@@ -325,15 +471,30 @@ fun ReaderScreen(
             }
     }
 
-    // Auto-scroll smoothly to active verse while playing (unless user dragged away)
-    LaunchedEffect(activeVerseTargetIndex, isPlayingCurrentChapter, playback.isPlaying, settings.autoScrollToActiveVerse) {
+    // Auto-scroll smoothly to active verse while playing, accounting for floating player dock occlusion
+    LaunchedEffect(
+        activeVerseTargetIndex,
+        isPlayingCurrentChapter,
+        playback.isPlaying,
+        settings.autoScrollToActiveVerse,
+        playerDockHeightPx
+    ) {
         if (!settings.autoScrollToActiveVerse || !isPlayingCurrentChapter || !playback.isPlaying) return@LaunchedEffect
         if (autoScrollPausedByDrag || isDragged) return@LaunchedEffect
         val target = activeVerseTargetIndex ?: return@LaunchedEffect
-        val visibleIndices = listState.layoutInfo.visibleItemsInfo.map { it.index }
-        val comfortablyVisible = visibleIndices.size >= 3 && target in visibleIndices.drop(1).dropLast(1)
+        val layoutInfo = listState.layoutInfo
+        val minVisiblePx = with(density) { 120.dp.toPx() }.toInt()
+        val dockPx = if (isPlayerDockVisible) playerDockHeightPx else 0
+        val safeBottom = (layoutInfo.viewportEndOffset - dockPx).coerceAtLeast(minVisiblePx)
+        val topMarginPx = with(density) { 24.dp.toPx() }.toInt()
+        val bottomMarginPx = with(density) { 16.dp.toPx() }.toInt()
+        val item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
+        val comfortablyVisible = item != null &&
+            item.offset >= layoutInfo.viewportStartOffset + topMarginPx &&
+            (item.offset + item.size) <= safeBottom - bottomMarginPx
         if (!comfortablyVisible) {
-            listState.animateScrollToItem((target - 1).coerceAtLeast(0))
+            val desiredTopOffset = (safeBottom * 0.20f).toInt()
+            listState.animateScrollToItem(index = target, scrollOffset = -desiredTopOffset)
         }
     }
 
@@ -347,11 +508,11 @@ fun ReaderScreen(
         modifier = Modifier.nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = {
-            SnackbarHost(
+            SwipeableSnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .navigationBarsPadding()
-                    .padding(bottom = 152.dp)
+                    .padding(bottom = 148.dp)
             )
         },
         topBar = {
@@ -365,10 +526,15 @@ fun ReaderScreen(
                 title = {
                     val bookName = readerState.currentBook?.name(isTc) ?: (if (isTc) "聖經" else "圣经")
                     val unit = if (readerState.currentBook?.id == 19) "篇" else "章"
+                    val pickerDesc = if (isTc) "切換書卷與章節，目前 $bookName 第 ${readerState.currentChapter} $unit" else "切换书卷与章节，当前 $bookName 第 ${readerState.currentChapter} $unit"
                     Surface(
                         onClick = { showBookPicker = true },
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.semantics {
+                            role = Role.Button
+                            contentDescription = pickerDesc
+                        }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
@@ -420,7 +586,7 @@ fun ReaderScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(top = innerPadding.calculateTopPadding())
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 val latestOrigin = readerState.jumpBackStack.lastOrNull()
@@ -465,14 +631,13 @@ fun ReaderScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
-                                    onClick = { viewModel.clearJumpBackStack() },
-                                    modifier = Modifier.size(32.dp)
+                                    onClick = { viewModel.clearJumpBackStack() }
                                 ) {
                                     Icon(
                                         Icons.Rounded.Close,
                                         contentDescription = if (isTc) "關閉" else "关闭",
                                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -485,12 +650,13 @@ fun ReaderScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .nestedScroll(overscrollChapterConnection)
                         .nestedScroll(playerDockScrollConnection),
                     contentPadding = PaddingValues(
                         start = 0.dp,
                         end = 0.dp,
                         top = 8.dp,
-                        bottom = 186.dp
+                        bottom = 176.dp + innerPadding.calculateBottomPadding()
                     )
                 ) {
                 item(key = "chapter_header") {
@@ -615,6 +781,9 @@ fun ReaderScreen(
                         onClick = {
                             autoScrollPausedByDrag = false
                             isPlayerDockVisible = true
+                            if (playback.isPlaying) {
+                                onRequestNotificationPermission()
+                            }
                             viewModel.playFromVerse(verse)
                         },
                         onLongClick = { selectedVerseForActions = verse },
@@ -638,29 +807,156 @@ fun ReaderScreen(
                             .padding(top = 20.dp),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        val canPrev = (readerState.currentBook?.id ?: 1) > 1 || readerState.currentChapter > 1
-                        val canNext = (readerState.currentBook?.id ?: 66) < 66 ||
-                            readerState.currentChapter < (readerState.currentBook?.chapterCount ?: 1)
-                        val chapterUnit = if (readerState.currentBook?.id == 19) "篇" else "章"
-                        FilledTonalButton(
-                            onClick = { viewModel.goToPreviousChapter(syncAudio = false) },
-                            enabled = canPrev
-                        ) {
-                            Icon(Icons.Rounded.SkipPrevious, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("上一$chapterUnit")
+                        if (prevChapterTarget != null) {
+                            FilledTonalButton(
+                                onClick = { viewModel.goToPreviousChapter(syncAudio = false) }
+                            ) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = prevChapterTarget.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            Spacer(Modifier.width(1.dp))
                         }
-                        FilledTonalButton(
-                            onClick = { viewModel.goToNextChapter(syncAudio = false) },
-                            enabled = canNext
-                        ) {
-                            Text("下一$chapterUnit")
-                            Spacer(Modifier.width(4.dp))
-                            Icon(Icons.Rounded.SkipNext, contentDescription = null)
+                        if (nextChapterTarget != null) {
+                            FilledTonalButton(
+                                onClick = { viewModel.goToNextChapter(syncAudio = false) }
+                            ) {
+                                Text(
+                                    text = nextChapterTarget.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Icon(Icons.Rounded.SkipNext, contentDescription = null)
+                            }
+                        } else {
+                            Spacer(Modifier.width(1.dp))
                         }
                     }
                 }
             }
+            }
+
+            // Boundary pull-to-chapter floating hints (M3 Expressive pills)
+            if (topPullPx > 4f && prevChapterTarget != null) {
+                val progress = (topPullPx / pullThresholdPx).coerceIn(0f, 1f)
+                val ready = progress >= 1f
+                Surface(
+                    shape = CircleShape,
+                    color = if (ready) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    tonalElevation = 4.dp,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .graphicsLayer {
+                            alpha = (progress * 1.4f).coerceIn(0f, 1f)
+                            val s = 0.88f + 0.12f * progress
+                            scaleX = s
+                            scaleY = s
+                            translationY = (topPullPx * 0.25f).coerceAtMost(24f)
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.ArrowDownward,
+                            contentDescription = null,
+                            tint = if (ready) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (ready) {
+                                if (isTc) "放開進入 ${prevChapterTarget.label}" else "松手进入 ${prevChapterTarget.label}"
+                            } else {
+                                if (isTc) "下拉進入 ${prevChapterTarget.label}" else "下拉进入 ${prevChapterTarget.label}"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = if (ready) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (bottomPullPx > 4f && nextChapterTarget != null) {
+                val progress = (bottomPullPx / pullThresholdPx).coerceIn(0f, 1f)
+                val ready = progress >= 1f
+                val dockClearanceDp = with(density) {
+                    if (isPlayerDockVisible) playerDockHeightPx.toDp() + 12.dp else 20.dp
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = if (ready) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    tonalElevation = 4.dp,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = dockClearanceDp)
+                        .graphicsLayer {
+                            alpha = (progress * 1.4f).coerceIn(0f, 1f)
+                            val s = 0.88f + 0.12f * progress
+                            scaleX = s
+                            scaleY = s
+                            translationY = -(bottomPullPx * 0.25f).coerceAtMost(24f)
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Rounded.ArrowUpward,
+                            contentDescription = null,
+                            tint = if (ready) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (ready) {
+                                if (isTc) "放開進入 ${nextChapterTarget.label}" else "松手进入 ${nextChapterTarget.label}"
+                            } else {
+                                if (isTc) "上拉進入 ${nextChapterTarget.label}" else "上拉进入 ${nextChapterTarget.label}"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = if (ready) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
             }
 
             // 3-Row Podcast-Style Floating Audio Player Dock (auto-hides on scroll down while paused)
@@ -676,6 +972,9 @@ fun ReaderScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .onGloballyPositioned { coords ->
+                        playerDockHeightPx = coords.size.height
+                    }
             ) {
                 FloatingAudioPlayerDock(
                     playback = playback,
@@ -688,8 +987,13 @@ fun ReaderScreen(
                         autoScrollPausedByDrag = false
                         if (isPlayingCurrentChapter) {
                             val target = activeVerseTargetIndex ?: return@FloatingAudioPlayerDock
+                            val layoutInfo = listState.layoutInfo
+                            val minVisiblePx = with(density) { 120.dp.toPx() }.toInt()
+                            val dockPx = if (isPlayerDockVisible) playerDockHeightPx else 0
+                            val safeBottom = (layoutInfo.viewportEndOffset - dockPx).coerceAtLeast(minVisiblePx)
+                            val desiredTopOffset = (safeBottom * 0.20f).toInt()
                             scope.launch {
-                                listState.animateScrollToItem((target - 1).coerceAtLeast(0))
+                                listState.animateScrollToItem(index = target, scrollOffset = -desiredTopOffset)
                             }
                         } else {
                             viewModel.jumpToPlayingChapter()
@@ -700,6 +1004,9 @@ fun ReaderScreen(
                     onSeekBack = { viewModel.seekBackward() },
                     onTogglePlay = {
                         autoScrollPausedByDrag = false
+                        if (!playback.isPlaying) {
+                            onRequestNotificationPermission()
+                        }
                         viewModel.togglePlayPause()
                     },
                     onSeekForward = { viewModel.seekForward() },
@@ -768,6 +1075,7 @@ fun ReaderScreen(
                     onClick = {
                         selectedVerseForActions = null
                         autoScrollPausedByDrag = false
+                        onRequestNotificationPermission()
                         viewModel.playFromVerse(verse, forcePlay = true)
                     },
                     leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) }
@@ -848,7 +1156,10 @@ fun ReaderScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.height(12.dp))
-                verse.footnotes(isTc).forEachIndexed { idx, note ->
+                val notes = verse.footnotes(isTc)
+                val notePrefix = if (isTc) "註" else "注"
+                notes.forEachIndexed { idx, note ->
+                    val tag = if (notes.size <= 1) "[$notePrefix]" else "[$notePrefix${idx + 1}]"
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -857,7 +1168,7 @@ fun ReaderScreen(
                             .padding(vertical = 4.dp)
                     ) {
                         Text(
-                            text = "[${if (isTc) "註" else "注"}${idx + 1}] $note",
+                            text = "$tag $note",
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(14.dp)
                         )
@@ -868,7 +1179,11 @@ fun ReaderScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(
+    ExperimentalFoundationApi::class,
+    ExperimentalLayoutApi::class,
+    ExperimentalMaterial3ExpressiveApi::class
+)
 @Composable
 private fun VerseItemRow(
     verse: Verse,
@@ -885,13 +1200,23 @@ private fun VerseItemRow(
     onJumpCrossRef: (CrossRefTarget) -> Unit
 ) {
     val isTc = settings.isTraditional
-    val containerColor by animateColorAsState(
+    val highlightAlpha by animateFloatAsState(
         targetValue = when {
-            isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-            isSearchHighlighted -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
-            else -> MaterialTheme.colorScheme.background
+            isActive -> 0.55f
+            isSearchHighlighted -> 0.72f
+            else -> 0f
         },
-        label = "verse_bg"
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "verse_highlight_alpha"
+    )
+    val highlightBaseColor by animateColorAsState(
+        targetValue = if (isSearchHighlighted && !isActive) {
+            MaterialTheme.colorScheme.tertiaryContainer
+        } else {
+            MaterialTheme.colorScheme.primaryContainer
+        },
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "verse_highlight_color"
     )
 
     val topSpacing = when {
@@ -902,11 +1227,15 @@ private fun VerseItemRow(
 
     val selahColor = MaterialTheme.colorScheme.tertiary
     val footnoteColor = MaterialTheme.colorScheme.primary
-    val verseNumColor = when {
-        isActive -> MaterialTheme.colorScheme.primary
-        isSearchHighlighted -> MaterialTheme.colorScheme.tertiary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-    }
+    val verseNumColor by animateColorAsState(
+        targetValue = when {
+            isActive -> MaterialTheme.colorScheme.primary
+            isSearchHighlighted -> MaterialTheme.colorScheme.tertiary
+            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.88f)
+        },
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "verse_num_color"
+    )
     val richStr = verse.rich(isTc)
 
     val annotated = remember(
@@ -1001,13 +1330,13 @@ private fun VerseItemRow(
                     onLongClick = onLongClick
                 )
         ) {
-            if (isActive || isSearchHighlighted) {
+            if (highlightAlpha > 0.005f) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
                         .padding(horizontal = animatedHighlightPad)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(containerColor)
+                        .background(highlightBaseColor.copy(alpha = highlightAlpha))
                 )
             }
 
@@ -1066,8 +1395,7 @@ private fun VerseItemRow(
                 if (verse.footnotes(isTc).isNotEmpty()) {
                     TextButton(
                         onClick = onOpenFootnotes,
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                        modifier = Modifier.height(28.dp)
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = if (isTc) "查看 ${verse.footnotes(isTc).size} 條腳註" else "查看 ${verse.footnotes(isTc).size} 条脚注",
@@ -1212,10 +1540,19 @@ private fun FloatingAudioPlayerDock(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val speedDesc = if (isTraditional) {
+                        "調整播放倍速，目前 ${trimSpeed(playback.playbackSpeed)} 倍"
+                    } else {
+                        "调整播放倍速，当前 ${trimSpeed(playback.playbackSpeed)} 倍"
+                    }
                     Surface(
                         onClick = onOpenSpeed,
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.semantics {
+                            role = Role.Button
+                            contentDescription = speedDesc
+                        }
                     ) {
                         Text(
                             text = "${trimSpeed(playback.playbackSpeed)}x",
@@ -1623,8 +1960,9 @@ private fun SleepTimerSheet(
                     }
                 }
 
-                val isCustomActive = sleepMode is SleepTimerMode.Minutes &&
-                    sleepMode.minutes !in setOf(15, 30, 60, 120)
+                val customMinutesActive = (sleepMode as? SleepTimerMode.Minutes)
+                    ?.takeIf { it.minutes !in setOf(15, 30, 60, 120) }
+                val isCustomActive = customMinutesActive != null
                 ListItem(
                     onClick = { showCustomPicker = true },
                     trailingContent = {
@@ -1637,8 +1975,8 @@ private fun SleepTimerSheet(
                         }
                     }
                 ) {
-                    val text = if (isCustomActive) {
-                        val mins = (sleepMode as SleepTimerMode.Minutes).minutes
+                    val text = if (customMinutesActive != null) {
+                        val mins = customMinutesActive.minutes
                         if (isTraditional) "自訂時間（${formatMinutesLabel(mins, true)}）" else "自定义时间（${formatMinutesLabel(mins, false)}）"
                     } else {
                         if (isTraditional) "自訂時間…" else "自定义时间…"
@@ -1818,7 +2156,10 @@ private fun BookChapterPickerSheet(
     onSelect: (Int, Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
     var selectedTestament by remember {
         mutableStateOf(if (currentBookId <= 39) Testament.OT else Testament.NT)
     }
@@ -2013,6 +2354,51 @@ private fun formatDurationMs(ms: Long): String {
     } else {
         "%02d:%02d".format(min, sec)
     }
+}
+
+private data class AdjacentChapterTarget(
+    val label: String,
+    val isCrossBook: Boolean
+)
+
+private fun resolvePreviousChapterTarget(
+    books: List<Book>,
+    currentBook: Book?,
+    currentChapter: Int,
+    isTraditional: Boolean
+): AdjacentChapterTarget? {
+    val book = currentBook ?: return null
+    if (currentChapter > 1) {
+        val unit = if (book.id == 19) "篇" else "章"
+        return AdjacentChapterTarget(label = "上一$unit", isCrossBook = false)
+    }
+    if (book.id <= 1) return null
+    val prevBook = books.firstOrNull { it.id == book.id - 1 } ?: return null
+    val unit = if (prevBook.id == 19) "篇" else "章"
+    return AdjacentChapterTarget(
+        label = "${prevBook.name(isTraditional)} · 第 ${prevBook.chapterCount} $unit",
+        isCrossBook = true
+    )
+}
+
+private fun resolveNextChapterTarget(
+    books: List<Book>,
+    currentBook: Book?,
+    currentChapter: Int,
+    isTraditional: Boolean
+): AdjacentChapterTarget? {
+    val book = currentBook ?: return null
+    if (currentChapter < book.chapterCount) {
+        val unit = if (book.id == 19) "篇" else "章"
+        return AdjacentChapterTarget(label = "下一$unit", isCrossBook = false)
+    }
+    if (book.id >= 66) return null
+    val nextBook = books.firstOrNull { it.id == book.id + 1 } ?: return null
+    val unit = if (nextBook.id == 19) "篇" else "章"
+    return AdjacentChapterTarget(
+        label = "${nextBook.name(isTraditional)} · 第 1 $unit",
+        isCrossBook = true
+    )
 }
 
 private fun trimSpeed(speed: Float): String {

@@ -86,7 +86,7 @@ class BiblePlaybackService : MediaSessionService() {
                     .add(SessionCommand(ACTION_PREV_CHAPTER, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_NEXT_CHAPTER, Bundle.EMPTY))
                     .build()
-                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
                     .setAvailableSessionCommands(sessionCommands)
                     .build()
             }

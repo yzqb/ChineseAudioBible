@@ -20,12 +20,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -52,9 +54,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,10 +69,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -157,9 +164,13 @@ fun SettingsScreen(
         }
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
@@ -171,10 +182,13 @@ fun SettingsScreen(
     ) { innerPadding ->
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = innerPadding.calculateTopPadding() + 12.dp,
+                bottom = innerPadding.calculateBottomPadding() + 24.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Section 1: Offline Audio Packs
@@ -200,7 +214,7 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -227,7 +241,7 @@ fun SettingsScreen(
                 SectionHeader(if (isTc) "外觀主題" else "外观主题")
                 Spacer(Modifier.height(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -281,7 +295,7 @@ fun SettingsScreen(
                 SectionHeader(if (isTc) "閱讀排版" else "阅读排版")
                 Spacer(Modifier.height(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -337,7 +351,7 @@ fun SettingsScreen(
                             animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
                             label = "preview_end_margin"
                         )
-                        val verseNumColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                        val verseNumColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.88f)
                         val previewSampleText = if (isTc) {
                             "起初，神創造天地。地是空虛混沌，淵面黑暗；神的靈運行在水面上。"
                         } else {
@@ -410,8 +424,7 @@ fun SettingsScreen(
                                         viewModel.setFontSizeSp(next.toFloat())
                                     }
                                 },
-                                enabled = currentFontInt > 14,
-                                modifier = Modifier.size(36.dp)
+                                enabled = currentFontInt > 14
                             ) {
                                 Icon(
                                     Icons.Rounded.Remove,
@@ -440,8 +453,7 @@ fun SettingsScreen(
                                         viewModel.setFontSizeSp(next.toFloat())
                                     }
                                 },
-                                enabled = currentFontInt < 30,
-                                modifier = Modifier.size(36.dp)
+                                enabled = currentFontInt < 30
                             ) {
                                 Icon(
                                     Icons.Rounded.Add,
@@ -484,8 +496,7 @@ fun SettingsScreen(
                                         viewModel.setLineHeightMultiplier((10 + nextIdx * 2) / 10f)
                                     }
                                 },
-                                enabled = currentLineStepIdx > 0,
-                                modifier = Modifier.size(36.dp)
+                                enabled = currentLineStepIdx > 0
                             ) {
                                 Icon(
                                     Icons.Rounded.Remove,
@@ -514,8 +525,7 @@ fun SettingsScreen(
                                         viewModel.setLineHeightMultiplier((10 + nextIdx * 2) / 10f)
                                     }
                                 },
-                                enabled = currentLineStepIdx < 5,
-                                modifier = Modifier.size(36.dp)
+                                enabled = currentLineStepIdx < 5
                             ) {
                                 Icon(
                                     Icons.Rounded.Add,
@@ -558,7 +568,7 @@ fun SettingsScreen(
                 SectionHeader(if (isTc) "播放設定" else "播放设置")
                 Spacer(Modifier.height(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -589,16 +599,19 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 4: About (Material 3 1.5.0 non-deprecated ListItem)
+            // Section 5: About (Material 3 Expressive segmented list items)
             item {
                 SectionHeader(if (isTc) "關於" else "关于")
                 Spacer(Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Column {
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         ListItem(
                             onClick = { /* Reserved for future GitHub Releases update check */ },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -607,7 +620,12 @@ fun SettingsScreen(
                         ) {
                             Text(if (isTc) "中文有聲聖經" else "中文有声圣经")
                         }
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         ListItem(
                             onClick = {
                                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AudioPackConfig.REPO_URL))
@@ -626,7 +644,12 @@ fun SettingsScreen(
                         ) {
                             Text(if (isTc) "原始碼" else "源代码")
                         }
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         ListItem(
                             onClick = { showLicenseDialog = true },
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -771,12 +794,38 @@ private fun SettingSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
+            .heightIn(min = 48.dp)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(text = title, style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            thumbContent = if (checked) {
+                {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                    )
+                }
+            } else {
+                null
+            }
+        )
     }
 }
 
@@ -792,7 +841,7 @@ private fun AudioPackCard(
 ) {
     val label = spec.testament.label(isTraditional)
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth()
     ) {

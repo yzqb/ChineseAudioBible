@@ -246,9 +246,11 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         val state = _readerState.value
         val pb = playbackState.value
         val wasPlaying = pb.isPlaying
-        val anchorToAudio = syncAudio && wasPlaying && pb.playingBookId != null && pb.playingChapter != null
-        val baseBookId = if (anchorToAudio) pb.playingBookId!! else state.currentBook?.id ?: return
-        val baseChapter = if (anchorToAudio) pb.playingChapter!! else state.currentChapter
+        val playingBookId = pb.playingBookId
+        val playingChapter = pb.playingChapter
+        val anchorToAudio = syncAudio && wasPlaying && playingBookId != null && playingChapter != null
+        val baseBookId = if (anchorToAudio) playingBookId else state.currentBook?.id ?: return
+        val baseChapter = if (anchorToAudio) playingChapter else state.currentChapter
         val baseBook = state.books.firstOrNull { it.id == baseBookId } ?: state.currentBook ?: return
         val target: Pair<Int, Int> = if (baseChapter > 1) {
             baseBook.id to (baseChapter - 1)
@@ -268,9 +270,11 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         val state = _readerState.value
         val pb = playbackState.value
         val wasPlaying = pb.isPlaying
-        val anchorToAudio = syncAudio && wasPlaying && pb.playingBookId != null && pb.playingChapter != null
-        val baseBookId = if (anchorToAudio) pb.playingBookId!! else state.currentBook?.id ?: return
-        val baseChapter = if (anchorToAudio) pb.playingChapter!! else state.currentChapter
+        val playingBookId = pb.playingBookId
+        val playingChapter = pb.playingChapter
+        val anchorToAudio = syncAudio && wasPlaying && playingBookId != null && playingChapter != null
+        val baseBookId = if (anchorToAudio) playingBookId else state.currentBook?.id ?: return
+        val baseChapter = if (anchorToAudio) playingChapter else state.currentChapter
         val baseBook = state.books.firstOrNull { it.id == baseBookId } ?: state.currentBook ?: return
         val target: Pair<Int, Int> = if (baseChapter < baseBook.chapterCount) {
             baseBook.id to (baseChapter + 1)
