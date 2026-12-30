@@ -32,7 +32,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -40,9 +42,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -67,6 +71,20 @@ fun SearchScreen(
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
+
+    // Select all existing query text with selection end at the end when re-entering SearchScreen
+    var textFieldValue by remember {
+        val q = searchState.query
+        mutableStateOf(TextFieldValue(text = q, selection = TextRange(0, q.length)))
+    }
+    LaunchedEffect(searchState.query) {
+        if (textFieldValue.text != searchState.query) {
+            textFieldValue = TextFieldValue(
+                text = searchState.query,
+                selection = TextRange(searchState.query.length)
+            )
+        }
+    }
 
     // Auto-focus search field and pop up IME immediately upon entering SearchScreen
     LaunchedEffect(Unit) {
@@ -103,15 +121,27 @@ fun SearchScreen(
                 .padding(horizontal = 16.dp)
         ) {
             OutlinedTextField(
-                value = searchState.query,
-                onValueChange = { viewModel.updateSearchQuery(it) },
+                value = textFieldValue,
+                onValueChange = { newValue ->
+                    textFieldValue = newValue
+                    if (newValue.text != searchState.query) {
+                        viewModel.updateSearchQuery(newValue.text)
+                    }
+                },
                 placeholder = {
                     Text(if (isTc) "輸入關鍵字" else "输入关键词")
                 },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
-                    if (searchState.query.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                    if (textFieldValue.text.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                textFieldValue = TextFieldValue("")
+                                viewModel.updateSearchQuery("")
+                                focusRequester.requestFocus()
+                                keyboardController?.show()
+                            }
+                        ) {
                             Icon(Icons.Rounded.Clear, contentDescription = null)
                         }
                     }

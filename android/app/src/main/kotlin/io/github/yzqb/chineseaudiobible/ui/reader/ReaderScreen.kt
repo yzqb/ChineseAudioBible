@@ -3,10 +3,15 @@ package io.github.yzqb.chineseaudiobible.ui.reader
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -117,6 +122,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -143,6 +149,7 @@ import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
 import io.github.yzqb.chineseaudiobible.ui.components.ExpressiveConnectedButtonGroup
 import io.github.yzqb.chineseaudiobible.ui.components.JustifiedScriptureText
 import io.github.yzqb.chineseaudiobible.ui.components.WavyMediaScrubber
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -159,6 +166,7 @@ import kotlin.math.roundToInt
 @Composable
 fun ReaderScreen(
     viewModel: BibleViewModel,
+    isForeground: Boolean = true,
     onOpenSearch: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenSettings: () -> Unit
@@ -184,7 +192,7 @@ fun ReaderScreen(
     var autoScrollPausedByDrag by remember { mutableStateOf(false) }
 
     // System Back returns to previous cross-reference origin before exiting the app
-    BackHandler(enabled = readerState.jumpBackStack.isNotEmpty()) {
+    BackHandler(enabled = isForeground && readerState.jumpBackStack.isNotEmpty()) {
         viewModel.returnToPreviousJumpOrigin()
     }
 
@@ -1507,14 +1515,29 @@ private fun SleepTimerSheet(
         }
     }
 
+    val sleepBackProgress = remember { Animatable(0f) }
+    var sleepBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    val sleepSheetScope = rememberCoroutineScope()
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         properties = ModalBottomSheetProperties(
             shouldDismissOnBackPress = !showCustomPicker
         )
     ) {
-        BackHandler(enabled = showCustomPicker) {
-            showCustomPicker = false
+        PredictiveBackHandler(enabled = showCustomPicker) { backEventFlow ->
+            try {
+                backEventFlow.collect { event ->
+                    sleepBackEdge = event.swipeEdge
+                    sleepBackProgress.snapTo(event.progress)
+                }
+                showCustomPicker = false
+                sleepBackProgress.snapTo(0f)
+            } catch (_: CancellationException) {
+                sleepSheetScope.launch {
+                    sleepBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                }
+            }
         }
 
         if (!showCustomPicker) {
@@ -1612,6 +1635,15 @@ private fun SleepTimerSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        val p = sleepBackProgress.value.coerceIn(0f, 1f)
+                        val dir = if (sleepBackEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                        translationX = dir * 28.dp.toPx() * p
+                        val s = 1f - 0.04f * p
+                        scaleX = s
+                        scaleY = s
+                        alpha = 1f - 0.25f * p
+                    }
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -1770,6 +1802,10 @@ private fun BookChapterPickerSheet(
         mutableStateOf<Book?>(null)
     }
 
+    val pickerBackProgress = remember { Animatable(0f) }
+    var pickerBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    val pickerScope = rememberCoroutineScope()
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1777,8 +1813,19 @@ private fun BookChapterPickerSheet(
             shouldDismissOnBackPress = pickedBook == null
         )
     ) {
-        BackHandler(enabled = pickedBook != null) {
-            pickedBook = null
+        PredictiveBackHandler(enabled = pickedBook != null) { backEventFlow ->
+            try {
+                backEventFlow.collect { event ->
+                    pickerBackEdge = event.swipeEdge
+                    pickerBackProgress.snapTo(event.progress)
+                }
+                pickedBook = null
+                pickerBackProgress.snapTo(0f)
+            } catch (_: CancellationException) {
+                pickerScope.launch {
+                    pickerBackProgress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                }
+            }
         }
         Column(
             modifier = Modifier
@@ -1847,51 +1894,66 @@ private fun BookChapterPickerSheet(
                 }
             } else {
                 val b = pickedBook!!
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .graphicsLayer {
+                            val p = pickerBackProgress.value.coerceIn(0f, 1f)
+                            val dir = if (pickerBackEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                            translationX = dir * 28.dp.toPx() * p
+                            val s = 1f - 0.04f * p
+                            scaleX = s
+                            scaleY = s
+                            alpha = 1f - 0.25f * p
+                        }
                 ) {
-                    Text(
-                        text = b.name(isTraditional),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    TextButton(onClick = { pickedBook = null }) {
-                        Text("返回")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = b.name(isTraditional),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        TextButton(onClick = { pickedBook = null }) {
+                            Text("返回")
+                        }
                     }
-                }
-                Spacer(Modifier.height(8.dp))
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 58.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    items((1..b.chapterCount).toList()) { ch ->
-                        val isCur = b.id == currentBookId && ch == currentChapter
-                        Surface(
-                            onClick = { onSelect(b.id, ch) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isCur) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            }
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(vertical = 12.dp)
+                    Spacer(Modifier.height(8.dp))
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 58.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items((1..b.chapterCount).toList()) { ch ->
+                            val isCur = b.id == currentBookId && ch == currentChapter
+                            Surface(
+                                onClick = { onSelect(b.id, ch) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isCur) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                }
                             ) {
-                                Text(
-                                    text = "$ch",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = if (isCur) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(vertical = 12.dp)
+                                ) {
+                                    Text(
+                                        text = "$ch",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = if (isCur) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
