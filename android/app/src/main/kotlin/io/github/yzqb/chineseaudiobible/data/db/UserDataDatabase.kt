@@ -108,4 +108,17 @@ class UserDataDatabase(
         }
         refreshBookmarks()
     }
+
+    suspend fun restoreBookmark(item: BookmarkItem) {
+        withContext(Dispatchers.IO) {
+            val cv = ContentValues().apply {
+                put("book_id", item.bookId)
+                put("chapter", item.chapter)
+                put("verse", item.verse)
+                put("created_at", item.createdAt)
+            }
+            writableDatabase.insertWithOnConflict("bookmarks", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+        refreshBookmarks()
+    }
 }

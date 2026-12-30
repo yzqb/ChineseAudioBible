@@ -15,7 +15,7 @@ data class AudioPackSpec(
 }
 
 object AudioPackConfig {
-    const val REPO_URL = "https://github.com/yzqb/chineseaudiobible"
+    const val REPO_URL = "https://github.com/yzqb/ChineseAudioBible"
     const val GITHUB_RELEASE_BASE = "$REPO_URL/releases/download/audio-v1"
     private val GH_PROXY_PREFIXES = listOf(
         "https://gh-proxy.com/",

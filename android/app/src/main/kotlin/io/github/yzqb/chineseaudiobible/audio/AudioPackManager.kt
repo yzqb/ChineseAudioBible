@@ -1,6 +1,7 @@
 package io.github.yzqb.chineseaudiobible.audio
 
 import android.content.Context
+import android.net.Uri
 import android.os.StatFs
 import io.github.yzqb.chineseaudiobible.data.model.AudioDownloadSource
 import io.github.yzqb.chineseaudiobible.data.model.Testament
@@ -14,14 +15,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipInputStream
 
 sealed interface PackStatus {
     data class NotInstalled(val partialBytes: Long = 0L) : PackStatus
@@ -34,10 +35,6 @@ sealed interface PackStatus {
             get() = if (totalBytes > 0L) (bytesDownloaded.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
     }
     data object Verifying : PackStatus
-    data class Extracting(val doneFiles: Int, val totalFiles: Int) : PackStatus {
-        val progress: Float
-            get() = if (totalFiles > 0) (doneFiles.toFloat() / totalFiles).coerceIn(0f, 1f) else 0f
-    }
     data class Installed(val fileCount: Int) : PackStatus
     data class Error(val message: String, val partialBytes: Long = 0L) : PackStatus
 }
@@ -46,14 +43,16 @@ class AudioPackManager(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
 
     private val audioDir: File = File(context.filesDir, "audio").apply { mkdirs() }
-    private val activeJobs = mutableMapOf<Testament, Job>()
+    private val activeJobs = ConcurrentHashMap<Testament, Job>()
+    private val activeCalls = ConcurrentHashMap<Testament, Call>()
+    private val zipEntries = ConcurrentHashMap<String, ZipAudioEntry>()
 
     private val _otStatus = MutableStateFlow<PackStatus>(PackStatus.NotInstalled())
     val otStatus: StateFlow<PackStatus> = _otStatus.asStateFlow()
@@ -62,46 +61,78 @@ class AudioPackManager(private val context: Context) {
     val ntStatus: StateFlow<PackStatus> = _ntStatus.asStateFlow()
 
     init {
+        rebuildIndexAndRefresh()
+    }
+
+    /**
+     * Returns a playable Uri for Media3:
+     * - `zipaudio://pack/<XX_YYY.mp3>` when served directly from zero-extraction ZIP_STORED pack
+     * - `file://...` when present as a legacy extracted MP3 file
+     */
+    fun getChapterAudioUri(bookId: Int, chapter: Int): Uri? {
+        val name = AudioFileMapper.formatAudioFileName(bookId, chapter)
+        if (zipEntries.containsKey(name)) {
+            return Uri.parse("zipaudio://pack/$name")
+        }
+        val loose = File(audioDir, name)
+        if (loose.exists() && loose.length() > 1024L) {
+            return Uri.fromFile(loose)
+        }
+        return null
+    }
+
+    fun resolveZipEntry(canonicalName: String): ZipAudioEntry? = zipEntries[canonicalName]
+
+    fun hasChapterAudio(bookId: Int, chapter: Int): Boolean = getChapterAudioUri(bookId, chapter) != null
+
+    fun hasBookAudio(bookId: Int): Boolean = hasChapterAudio(bookId, 1)
+
+    fun rebuildIndexAndRefresh() {
+        zipEntries.clear()
+        for (spec in listOf(AudioPackConfig.OT, AudioPackConfig.NT)) {
+            val zf = zipFileFor(spec)
+            if (zf.exists() && zf.length() > 1024L) {
+                zipEntries.putAll(ZipAudioIndex.indexStoredZip(zf))
+            }
+        }
         refreshInstalledCounts()
     }
 
-    fun getChapterAudioFile(bookId: Int, chapter: Int): File? {
-        val file = File(audioDir, AudioFileMapper.formatAudioFileName(bookId, chapter))
-        return if (file.exists() && file.length() > 1024L) file else null
-    }
-
-    fun hasBookAudio(bookId: Int): Boolean {
-        return getChapterAudioFile(bookId, 1) != null
-    }
-
-    fun refreshInstalledCounts() {
-        val files = audioDir.listFiles() ?: emptyArray()
-        var otCount = 0
-        var ntCount = 0
-        for (f in files) {
-            if (!f.isFile || f.length() <= 1024L) continue
-            val bid = AudioFileMapper.parseBookIdFromCanonical(f.name) ?: continue
-            if (bid in AudioPackConfig.OT.bookIdRange) otCount++
-            else if (bid in AudioPackConfig.NT.bookIdRange) ntCount++
-        }
+    private fun refreshInstalledCounts() {
+        val otCount = countAvailableChapters(AudioPackConfig.OT)
+        val ntCount = countAvailableChapters(AudioPackConfig.NT)
         updateIdleState(Testament.OT, otCount)
         updateIdleState(Testament.NT, ntCount)
     }
 
+    private fun countAvailableChapters(spec: AudioPackSpec): Int {
+        var zipCount = 0
+        for (key in zipEntries.keys) {
+            val bid = AudioFileMapper.parseBookIdFromCanonical(key) ?: continue
+            if (bid in spec.bookIdRange) zipCount++
+        }
+        if (zipCount >= spec.fileCount) return zipCount
+
+        var looseCount = 0
+        val files = audioDir.listFiles() ?: emptyArray()
+        for (f in files) {
+            if (!f.isFile || !f.name.endsWith(".mp3", ignoreCase = true) || f.length() <= 1024L) continue
+            val bid = AudioFileMapper.parseBookIdFromCanonical(f.name) ?: continue
+            if (bid in spec.bookIdRange) looseCount++
+        }
+        return maxOf(zipCount, looseCount)
+    }
+
     private fun updateIdleState(testament: Testament, installedCount: Int) {
-        val flow = flowFor(testament)
         if (activeJobs[testament]?.isActive == true) return
+        val flow = flowFor(testament)
         val spec = AudioPackConfig.specFor(testament)
-        if (installedCount >= spec.fileCount) {
+        if (installedCount > 0) {
             flow.value = PackStatus.Installed(installedCount)
         } else {
             val partFile = partFileFor(spec)
             val partial = if (partFile.exists()) partFile.length() else 0L
-            flow.value = if (installedCount > 0) {
-                PackStatus.Installed(installedCount)
-            } else {
-                PackStatus.NotInstalled(partial)
-            }
+            flow.value = PackStatus.NotInstalled(partial)
         }
     }
 
@@ -110,11 +141,12 @@ class AudioPackManager(private val context: Context) {
         val spec = AudioPackConfig.specFor(testament)
         val flow = flowFor(testament)
 
-        activeJobs[testament] = scope.launch {
+        val job = scope.launch {
             val partFile = partFileFor(spec)
             try {
+                // Zero-extraction only needs 1x pack size + 80 MB headroom
                 val existingBytes = if (partFile.exists()) partFile.length() else 0L
-                val neededBytes = (spec.sizeBytes - existingBytes).coerceAtLeast(0L) + spec.sizeBytes + 120L * 1024 * 1024
+                val neededBytes = (spec.sizeBytes - existingBytes).coerceAtLeast(0L) + 80L * 1024 * 1024
                 if (availableInternalBytes() < neededBytes) {
                     val needGb = "%.2f GB".format(neededBytes / (1024.0 * 1024.0 * 1024.0))
                     flow.value = PackStatus.Error("手机剩余存储空间不足（需预留约 $needGb）", existingBytes)
@@ -126,6 +158,8 @@ class AudioPackManager(private val context: Context) {
                     partFile.delete()
                     downloaded = 0L
                 }
+
+                var streamingDigest: MessageDigest? = null
 
                 if (downloaded < spec.sizeBytes) {
                     val urls = AudioPackConfig.candidateUrls(spec, source)
@@ -141,7 +175,10 @@ class AudioPackManager(private val context: Context) {
                             if (downloaded > 0L) {
                                 reqBuilder.header("Range", "bytes=$downloaded-")
                             }
-                            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                            val call = httpClient.newCall(reqBuilder.build())
+                            activeCalls[testament] = call
+
+                            call.execute().use { resp ->
                                 if (!resp.isSuccessful && resp.code != 206) {
                                     lastError = "下载失败 (HTTP ${resp.code})"
                                     return@use
@@ -149,6 +186,9 @@ class AudioPackManager(private val context: Context) {
                                 val append = resp.code == 206 && downloaded > 0L
                                 if (!append) {
                                     downloaded = 0L
+                                    streamingDigest = MessageDigest.getInstance("SHA-256")
+                                } else {
+                                    streamingDigest = null
                                 }
                                 val body = resp.body ?: run {
                                     lastError = "服务器返回空内容"
@@ -163,7 +203,7 @@ class AudioPackManager(private val context: Context) {
                                 }
 
                                 FileOutputStream(partFile, append).use { fos ->
-                                    val buf = ByteArray(64 * 1024)
+                                    val buf = ByteArray(128 * 1024)
                                     val input = body.byteStream()
                                     var lastReportTime = System.currentTimeMillis()
                                     var bytesSinceReport = 0L
@@ -174,12 +214,13 @@ class AudioPackManager(private val context: Context) {
                                         val read = input.read(buf)
                                         if (read == -1) break
                                         fos.write(buf, 0, read)
+                                        streamingDigest?.update(buf, 0, read)
                                         downloaded += read
                                         bytesSinceReport += read
 
                                         val now = System.currentTimeMillis()
                                         val dt = now - lastReportTime
-                                        if (dt >= 400L) {
+                                        if (dt >= 350L) {
                                             speedBps = (bytesSinceReport * 1000L) / dt
                                             flow.value = PackStatus.Downloading(downloaded, totalBytes, speedBps)
                                             lastReportTime = now
@@ -188,39 +229,56 @@ class AudioPackManager(private val context: Context) {
                                     }
                                     fos.flush()
                                 }
-                                success = true
+                                if (isActive) {
+                                    success = true
+                                }
                             }
+                            activeCalls.remove(testament)
                             if (success) break
                         } catch (ce: CancellationException) {
                             throw ce
                         } catch (e: Exception) {
-                            lastError = e.localizedMessage ?: "网络连接失败"
+                            activeCalls.remove(testament)
+                            if (!isActive) throw CancellationException("Download paused")
+                            lastError = e.localizedMessage ?: "网络连接中断"
                         }
                     }
 
+                    if (!isActive) return@launch
                     if (!success) {
                         val partial = if (partFile.exists()) partFile.length() else 0L
-                        flow.value = PackStatus.Error(lastError ?: "下载失败，请切换下载源重试", partial)
+                        flow.value = PackStatus.Error(lastError ?: "下载失败，可切换下载源后继续", partial)
                         return@launch
                     }
                 }
 
                 if (!isActive) return@launch
 
+                // Verify SHA-256 (instant if computed while streaming, otherwise fast 256 KB buffered pass)
                 flow.value = PackStatus.Verifying
-                val actualSha = computeSha256(partFile)
+                val actualSha = streamingDigest?.digest()?.toHexString() ?: computeSha256(partFile)
                 if (!actualSha.equals(spec.sha256, ignoreCase = true)) {
                     partFile.delete()
                     flow.value = PackStatus.Error("文件完整性校验失败，请重新下载", 0L)
                     return@launch
                 }
 
-                flow.value = PackStatus.Extracting(0, spec.fileCount)
-                extractZipFile(partFile, spec.fileCount) { done ->
-                    flow.value = PackStatus.Extracting(done, spec.fileCount)
+                // Zero-extraction: move directly into filesDir/audio/audio-xx.zip and index in ~10ms!
+                val destZip = zipFileFor(spec)
+                if (destZip.exists()) destZip.delete()
+                if (!partFile.renameTo(destZip)) {
+                    partFile.copyTo(destZip, overwrite = true)
+                    partFile.delete()
                 }
-                partFile.delete()
-                refreshInstalledCounts()
+                val indexed = ZipAudioIndex.indexStoredZip(destZip)
+                zipEntries.putAll(indexed)
+
+                // Clean up any legacy loose MP3s for this testament so disk isn't doubled
+                deleteLegacyLooseMp3s(spec)
+
+                activeJobs.remove(testament)
+                activeCalls.remove(testament)
+                flow.value = PackStatus.Installed(maxOf(indexed.size, spec.fileCount))
             } catch (ce: CancellationException) {
                 val partial = if (partFile.exists()) partFile.length() else 0L
                 flow.value = PackStatus.NotInstalled(partial)
@@ -228,13 +286,22 @@ class AudioPackManager(private val context: Context) {
             } catch (e: Exception) {
                 val partial = if (partFile.exists()) partFile.length() else 0L
                 flow.value = PackStatus.Error(e.localizedMessage ?: "网络异常，可点击继续断点下载", partial)
+            } finally {
+                activeCalls.remove(testament)
+                activeJobs.remove(testament)
             }
         }
+        activeJobs[testament] = job
     }
 
     fun pauseDownload(testament: Testament) {
-        activeJobs[testament]?.cancel()
-        activeJobs.remove(testament)
+        // Immediately abort blocking OkHttp socket AND cancel coroutine AND update UI state synchronously
+        activeCalls.remove(testament)?.cancel()
+        activeJobs.remove(testament)?.cancel()
+        val spec = AudioPackConfig.specFor(testament)
+        val partFile = partFileFor(spec)
+        val partial = if (partFile.exists()) partFile.length() else 0L
+        flowFor(testament).value = PackStatus.NotInstalled(partial)
     }
 
     fun deletePack(testament: Testament) {
@@ -242,50 +309,26 @@ class AudioPackManager(private val context: Context) {
         val spec = AudioPackConfig.specFor(testament)
         scope.launch {
             partFileFor(spec).delete()
-            audioDir.listFiles()?.forEach { f ->
+            zipFileFor(spec).delete()
+            deleteLegacyLooseMp3s(spec)
+            rebuildIndexAndRefresh()
+        }
+    }
+
+    private fun deleteLegacyLooseMp3s(spec: AudioPackSpec) {
+        audioDir.listFiles()?.forEach { f ->
+            if (f.isFile && f.name.endsWith(".mp3", ignoreCase = true)) {
                 val bid = AudioFileMapper.parseBookIdFromCanonical(f.name)
                 if (bid != null && bid in spec.bookIdRange) {
                     f.delete()
                 }
-            }
-            refreshInstalledCounts()
-        }
-    }
-
-    private fun extractZipFile(zipFile: File, expectedCount: Int, onProgress: (Int) -> Unit) {
-        var done = 0
-        val buf = ByteArray(64 * 1024)
-        ZipInputStream(BufferedInputStream(zipFile.inputStream(), 64 * 1024)).use { zis ->
-            while (true) {
-                val entry = zis.nextEntry ?: break
-                if (!entry.isDirectory) {
-                    val canonical = AudioFileMapper.resolveToCanonicalFileName(entry.name)
-                    if (canonical != null) {
-                        val dest = File(audioDir, canonical)
-                        val tmp = File(audioDir, "$canonical.tmp")
-                        FileOutputStream(tmp).use { fos ->
-                            while (true) {
-                                val n = zis.read(buf)
-                                if (n <= 0) break
-                                fos.write(buf, 0, n)
-                            }
-                        }
-                        if (dest.exists()) dest.delete()
-                        tmp.renameTo(dest)
-                        done++
-                        if (done % 15 == 0 || done == expectedCount) {
-                            onProgress(done)
-                        }
-                    }
-                }
-                zis.closeEntry()
             }
         }
     }
 
     private fun computeSha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        val buf = ByteArray(128 * 1024)
+        val buf = ByteArray(256 * 1024)
         file.inputStream().use { input ->
             while (true) {
                 val n = input.read(buf)
@@ -293,15 +336,19 @@ class AudioPackManager(private val context: Context) {
                 digest.update(buf, 0, n)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().toHexString()
     }
+
+    private fun ByteArray.toHexString(): String = joinToString("") { "%02x".format(it) }
 
     private fun availableInternalBytes(): Long {
         val stat = StatFs(context.filesDir.absolutePath)
         return stat.availableBytes
     }
 
-    private fun partFileFor(spec: AudioPackSpec): File = File(context.cacheDir, "${spec.fileName}.part")
+    private fun partFileFor(spec: AudioPackSpec): File = File(audioDir, "${spec.fileName}.part")
+
+    private fun zipFileFor(spec: AudioPackSpec): File = File(audioDir, spec.fileName)
 
     private fun flowFor(testament: Testament): MutableStateFlow<PackStatus> = when (testament) {
         Testament.OT -> _otStatus

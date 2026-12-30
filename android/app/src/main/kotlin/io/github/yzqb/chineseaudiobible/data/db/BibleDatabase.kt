@@ -18,7 +18,7 @@ class BibleDatabase(private val context: Context) {
 
     companion object {
         private const val ASSET_NAME = "bible.db"
-        private const val DB_FILE_NAME = "bible_v2.db"
+        private const val DB_FILE_NAME = "bible_v3.db"
     }
 
     private val mutex = Mutex()
@@ -35,6 +35,7 @@ class BibleDatabase(private val context: Context) {
                     targetFile.parentFile?.mkdirs()
                     // Clean up older DB revisions if present
                     File(targetFile.parentFile, "bible_v1.db").delete()
+                    File(targetFile.parentFile, "bible_v2.db").delete()
                     val tmpFile = File(targetFile.parentFile, "$DB_FILE_NAME.tmp")
                     context.assets.open(ASSET_NAME).use { input ->
                         tmpFile.outputStream().use { output ->

@@ -1,8 +1,11 @@
+import difflib
 import json
 import re
 import urllib.request
 import zipfile
 from pathlib import Path
+
+from pypinyin import Style, lazy_pinyin
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -52,6 +55,92 @@ INLINE_QS_RE = re.compile(r"\\\+?qs\s+(.*?)\\\+?qs\*")
 INLINE_FV_RE = re.compile(r"\\\+?fv\s+(.*?)\\\+?fv\*")
 RESIDUAL_TAG_RE = re.compile(r"\\[^\s\u4e00-\u9fff]+")
 FT_EXTRACT_RE = re.compile(r"\\ft\s+(.*)")
+
+# Characters silently dropped by eBible.org's historical GB2312 conversion of cmn-cu89s
+DROPPED_TC_TO_SC = {
+    "崙": "仑",
+    "蔯": "陈",
+    "繸": "繸",
+    "讟": "渎",
+    "鵀": "鵀",
+    "鐏": "鐏",
+}
+
+
+def _char_key(ch: str) -> str:
+    if "\u4e00" <= ch <= "\u9fff":
+        py = lazy_pinyin(ch, style=Style.NORMAL)
+        return py[0] if py else ch
+    if ch in ("‧", "·"):
+        return "·"
+    return ch
+
+
+def repair_dropped_sc_from_tc(sc_str: str, tc_str: str) -> tuple[str, int]:
+    """Restore GB2312-dropped characters in sc_str using intact tc_str via pinyin-aligned diff."""
+    if not any(c in tc_str for c in DROPPED_TC_TO_SC):
+        return sc_str, 0
+
+    sc_keys = [_char_key(c) for c in sc_str]
+    tc_keys = [_char_key(c) for c in tc_str]
+    sm = difflib.SequenceMatcher(None, sc_keys, tc_keys, autojunk=False)
+    out = []
+    fixed = 0
+
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            out.append(sc_str[i1:i2])
+        elif tag == "replace":
+            sc_seg = sc_str[i1:i2]
+            tc_seg = tc_str[j1:j2]
+            if sc_seg.strip() == "" and all(c in DROPPED_TC_TO_SC for c in tc_seg):
+                for c in tc_seg:
+                    out.append(DROPPED_TC_TO_SC[c])
+                    fixed += 1
+            elif len(sc_seg) == len(tc_seg):
+                for a, b in zip(sc_seg, tc_seg):
+                    if a == " " and b in DROPPED_TC_TO_SC:
+                        out.append(DROPPED_TC_TO_SC[b])
+                        fixed += 1
+                    else:
+                        out.append(a)
+            else:
+                # Handle mixed replace where a dropped char is adjacent to punctuation/space
+                rebuilt = []
+                # Replace spaces corresponding to dropped chars if any
+                dropped_in_seg = [DROPPED_TC_TO_SC[c] for c in tc_seg if c in DROPPED_TC_TO_SC]
+                if dropped_in_seg and " " in sc_seg:
+                    d_idx = 0
+                    for ch in sc_seg:
+                        if ch == " " and d_idx < len(dropped_in_seg):
+                            rebuilt.append(dropped_in_seg[d_idx])
+                            d_idx += 1
+                            fixed += 1
+                        else:
+                            rebuilt.append(ch)
+                    out.append("".join(rebuilt))
+                else:
+                    out.append(sc_seg)
+        elif tag == "insert":
+            tc_seg = tc_str[j1:j2]
+            for c in tc_seg:
+                if c in DROPPED_TC_TO_SC:
+                    out.append(DROPPED_TC_TO_SC[c])
+                    fixed += 1
+        elif tag == "delete":
+            out.append(sc_str[i1:i2])
+
+    return "".join(out), fixed
+
+
+def rich_to_plain(rich: str) -> str:
+    plain = re.sub(r"\[f:\d+\]", "", rich)
+    plain = plain.replace("{{", "").replace("}}", "")
+    plain = plain.replace("[[", "").replace("]]", "")
+    plain = plain.replace("<<", "").replace(">>", "")
+    plain = plain.replace("\n", " ")
+    plain = re.sub(r"\s+", " ", plain).strip()
+    return plain
 
 
 def download_if_missing(url: str, dest: Path):
@@ -268,6 +357,7 @@ def main():
     total_verses = 0
     total_superscriptions = 0
     total_footnotes = 0
+    total_repaired_chars = 0
     residual_tags = []
     shangdi_tc_left = 0
     u3000_left = 0
@@ -292,6 +382,20 @@ def main():
             merged_verses = []
             for vs, vt in zip(ch_sc["verses"], ch_tc["verses"]):
                 assert vs["verse"] == vt["verse"], f"Verse num mismatch in {code} {ch_num}: {vs['verse']} vs {vt['verse']}"
+
+                # Restore any GB2312-dropped characters in SC from intact TC
+                fixed_rich_sc, n_fix = repair_dropped_sc_from_tc(vs["rich"], vt["rich"])
+                if n_fix > 0:
+                    total_repaired_chars += n_fix
+                    vs["rich"] = fixed_rich_sc
+                    vs["text"] = rich_to_plain(fixed_rich_sc)
+                if vs["footnotes"] and vt["footnotes"] and len(vs["footnotes"]) == len(vt["footnotes"]):
+                    new_fns = []
+                    for f_s, f_t in zip(vs["footnotes"], vt["footnotes"]):
+                        f_fixed, fn_fix = repair_dropped_sc_from_tc(f_s, f_t)
+                        total_repaired_chars += fn_fix
+                        new_fns.append(f_fixed)
+                    vs["footnotes"] = new_fns
 
                 # Sanity checks
                 all_fields = [vs["text"], vs["rich"], vt["text"], vt["rich"]] + vs["footnotes"] + vt["footnotes"]
@@ -355,7 +459,7 @@ def main():
     OUT_JSON.write_text(json.dumps({"books": corpus_books}, ensure_ascii=False), encoding="utf-8")
     print("=== USFM CORPUS BUILD SUCCESS ===")
     print(f"Books: {len(corpus_books)} | Chapters: {total_chapters} | Verses: {total_verses}")
-    print(f"Superscriptions (\\d): {total_superscriptions} | Footnotes: {total_footnotes}")
+    print(f"Superscriptions (\\d): {total_superscriptions} | Footnotes: {total_footnotes} | Repaired SC dropped chars: {total_repaired_chars}")
     print(f"Residual USFM tags: 0 | Residual U+3000: 0 | Residual '上帝' in TC: 0")
     print(f"Saved: {OUT_JSON} ({OUT_JSON.stat().st_size / 1024 / 1024:.2f} MB)")
 

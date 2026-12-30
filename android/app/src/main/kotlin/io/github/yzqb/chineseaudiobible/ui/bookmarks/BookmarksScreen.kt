@@ -30,6 +30,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -41,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.yzqb.chineseaudiobible.data.model.BookmarkItem
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -63,9 +69,11 @@ fun BookmarksScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val isTc = settings.isTraditional
 
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var pendingSingleDelete by remember { mutableStateOf<BookmarkItem?>(null) }
     var pendingBatchDelete by remember { mutableStateOf(false) }
 
     fun exitSelectionMode() {
@@ -74,12 +82,13 @@ fun BookmarksScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (selectionMode) {
                 TopAppBar(
                     navigationIcon = {
                         IconButton(onClick = { exitSelectionMode() }) {
-                            Icon(Icons.Rounded.Close, contentDescription = if (isTc) "取消" else "取消")
+                            Icon(Icons.Rounded.Close, contentDescription = "取消")
                         }
                     },
                     title = {
@@ -169,35 +178,46 @@ fun BookmarksScreen(
                             },
                             onLongClick = {
                                 selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
-                            }
+                            },
+                            modifier = Modifier.animateItem()
                         )
                     } else {
+                        // Material 3 standard left-swipe-to-dismiss with Undo Snackbar
                         val dismissState = rememberSwipeToDismissBoxState(
                             confirmValueChange = { value ->
-                                if (value == SwipeToDismissBoxValue.StartToEnd ||
-                                    value == SwipeToDismissBoxValue.EndToStart
-                                ) {
-                                    pendingSingleDelete = item
+                                if (value == SwipeToDismissBoxValue.EndToStart) {
+                                    viewModel.removeBookmark(item.id)
+                                    scope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        val res = snackbarHostState.showSnackbar(
+                                            message = if (isTc) "已刪除書籤" else "已删除书签",
+                                            actionLabel = if (isTc) "復原" else "撤销",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                        if (res == SnackbarResult.ActionPerformed) {
+                                            viewModel.restoreBookmark(item)
+                                        }
+                                    }
+                                    true
+                                } else {
+                                    false
                                 }
-                                // Always return false so the item snaps back until user confirms deletion
-                                false
                             }
                         )
 
                         SwipeToDismissBox(
                             state = dismissState,
+                            enableDismissFromStartToEnd = false,
+                            enableDismissFromEndToStart = true,
+                            modifier = Modifier.animateItem(),
                             backgroundContent = {
-                                val alignment = when (dismissState.targetValue) {
-                                    SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
-                                    else -> Alignment.CenterEnd
-                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(MaterialTheme.colorScheme.errorContainer)
                                         .padding(horizontal = 20.dp),
-                                    contentAlignment = alignment
+                                    contentAlignment = Alignment.CenterEnd
                                 ) {
                                     Icon(
                                         Icons.Rounded.DeleteOutline,
@@ -224,41 +244,6 @@ fun BookmarksScreen(
                 }
             }
         }
-    }
-
-    // Single delete confirmation dialog
-    pendingSingleDelete?.let { target ->
-        AlertDialog(
-            onDismissRequest = { pendingSingleDelete = null },
-            title = { Text(if (isTc) "刪除書籤" else "删除书签") },
-            text = {
-                Text(
-                    if (isTc) {
-                        "確定要刪除「${target.bookName(true)} ${target.chapter}:${target.verse}」這條書籤嗎？"
-                    } else {
-                        "确定要删除「${target.bookName(false)} ${target.chapter}:${target.verse}」这条书签吗？"
-                    }
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.removeBookmark(target.id)
-                        pendingSingleDelete = null
-                    }
-                ) {
-                    Text(
-                        if (isTc) "刪除" else "删除",
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingSingleDelete = null }) {
-                    Text(if (isTc) "取消" else "取消")
-                }
-            }
-        )
     }
 
     // Batch delete confirmation dialog
@@ -291,7 +276,7 @@ fun BookmarksScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingBatchDelete = false }) {
-                    Text(if (isTc) "取消" else "取消")
+                    Text("取消")
                 }
             }
         )
@@ -306,7 +291,8 @@ private fun BookmarkRowCard(
     selectionMode: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -315,7 +301,7 @@ private fun BookmarkRowCard(
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .combinedClickable(

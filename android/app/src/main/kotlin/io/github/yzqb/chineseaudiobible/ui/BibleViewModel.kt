@@ -16,7 +16,7 @@ import io.github.yzqb.chineseaudiobible.data.model.SearchResult
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.data.model.Verse
 import io.github.yzqb.chineseaudiobible.player.PlaybackUiState
-import io.github.yzqb.chineseaudiobible.player.SleepTimerOption
+import io.github.yzqb.chineseaudiobible.player.SleepTimerMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -119,7 +119,7 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
             val safeChapter = chapter.coerceIn(1, book.chapterCount)
             val info = bibleDb.getChapterInfo(book.id, safeChapter)
             val verses = bibleDb.getVerses(book.id, safeChapter)
-            val hasAudio = audioManager.getChapterAudioFile(book.id, safeChapter) != null
+            val hasAudio = audioManager.hasChapterAudio(book.id, safeChapter)
 
             _readerState.update {
                 it.copy(
@@ -171,21 +171,35 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
     fun goToPreviousChapter() {
         val state = _readerState.value
         val book = state.currentBook ?: return
-        if (state.currentChapter > 1) {
-            loadChapter(book.id, state.currentChapter - 1, scrollToVerse = 1)
+        val wasPlaying = playbackState.value.isPlaying
+        val target: Pair<Int, Int> = if (state.currentChapter > 1) {
+            book.id to (state.currentChapter - 1)
         } else if (book.id > 1) {
             val prevBook = state.books.firstOrNull { it.id == book.id - 1 } ?: return
-            loadChapter(prevBook.id, prevBook.chapterCount, scrollToVerse = 1)
+            prevBook.id to prevBook.chapterCount
+        } else {
+            return
+        }
+        loadChapter(target.first, target.second, scrollToVerse = 1)
+        if (wasPlaying) {
+            player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional)
         }
     }
 
     fun goToNextChapter() {
         val state = _readerState.value
         val book = state.currentBook ?: return
-        if (state.currentChapter < book.chapterCount) {
-            loadChapter(book.id, state.currentChapter + 1, scrollToVerse = 1)
+        val wasPlaying = playbackState.value.isPlaying
+        val target: Pair<Int, Int> = if (state.currentChapter < book.chapterCount) {
+            book.id to (state.currentChapter + 1)
         } else if (book.id < 66) {
-            loadChapter(book.id + 1, 1, scrollToVerse = 1)
+            (book.id + 1) to 1
+        } else {
+            return
+        }
+        loadChapter(target.first, target.second, scrollToVerse = 1)
+        if (wasPlaying) {
+            player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional)
         }
     }
 
@@ -194,7 +208,7 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
     private fun refreshCurrentAudioFlag() {
         val st = _readerState.value
         val bid = st.currentBook?.id ?: return
-        val hasAudio = audioManager.getChapterAudioFile(bid, st.currentChapter) != null
+        val hasAudio = audioManager.hasChapterAudio(bid, st.currentChapter)
         _readerState.update { it.copy(hasCurrentChapterAudio = hasAudio) }
     }
 
@@ -230,8 +244,17 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun seekTo(ms: Long) = player.seekTo(ms)
+
+    fun seekBackward() {
+        player.seekBy(-settings.value.seekIncrementSeconds * 1000L)
+    }
+
+    fun seekForward() {
+        player.seekBy(settings.value.seekIncrementSeconds * 1000L)
+    }
+
     fun setPlaybackSpeed(speed: Float) = player.setPlaybackSpeed(speed)
-    fun setSleepTimer(option: SleepTimerOption) = player.setSleepTimer(option)
+    fun setSleepTimer(mode: SleepTimerMode) = player.setSleepTimer(mode)
 
     // Bookmarks
     fun toggleBookmark(bookId: Int, chapter: Int, verse: Int, onResult: (Boolean) -> Unit = {}) {
@@ -243,6 +266,10 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeBookmark(id: Long) {
         viewModelScope.launch { userDb.removeBookmark(id) }
+    }
+
+    fun restoreBookmark(item: BookmarkItem) {
+        viewModelScope.launch { userDb.restoreBookmark(item) }
     }
 
     fun removeBookmarks(ids: Collection<Long>) {
@@ -295,6 +322,10 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAudioSource(source: AudioDownloadSource) {
         viewModelScope.launch { prefs.setAudioSource(source) }
+    }
+
+    fun setSeekIncrementSeconds(seconds: Int) {
+        viewModelScope.launch { prefs.setSeekIncrementSeconds(seconds) }
     }
 
     fun setFontSizeSp(sp: Float) {

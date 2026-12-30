@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -34,6 +35,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,6 +43,7 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -61,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -88,6 +92,7 @@ fun SettingsScreen(
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     var showLicenseDialog by remember { mutableStateOf(false) }
+    var showCustomSeekDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -190,7 +195,7 @@ fun SettingsScreen(
                         if (supportsDynamicColor) {
                             Spacer(Modifier.height(12.dp))
                             SettingSwitchRow(
-                                title = "Dynamic Color",
+                                title = if (isTc) "動態配色" else "动态配色",
                                 checked = settings.useDynamicColor,
                                 onCheckedChange = { viewModel.setUseDynamicColor(it) }
                             )
@@ -220,7 +225,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 3: Reading & Appearance
+            // Section 3: Reading & Playback
             item {
                 SectionHeader(if (isTc) "閱讀與外觀" else "阅读与外观")
                 Spacer(Modifier.height(8.dp))
@@ -306,7 +311,44 @@ fun SettingsScreen(
                             valueRange = 1.4f..2.0f
                         )
 
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = if (isTc) "快退 / 快進時長" else "快退 / 快进时长",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        val seekPresets = listOf(5, 10, 15)
+                        val isCustomSeek = settings.seekIncrementSeconds !in seekPresets
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            seekPresets.forEach { sec ->
+                                FilterChip(
+                                    selected = settings.seekIncrementSeconds == sec,
+                                    onClick = { viewModel.setSeekIncrementSeconds(sec) },
+                                    label = { Text("${sec}秒", maxLines = 1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            FilterChip(
+                                selected = isCustomSeek,
+                                onClick = { showCustomSeekDialog = true },
+                                label = {
+                                    Text(
+                                        text = if (isCustomSeek) {
+                                            "${settings.seekIncrementSeconds}秒"
+                                        } else {
+                                            if (isTc) "自訂" else "自定义"
+                                        },
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
                         SettingSwitchRow(
                             title = if (isTc) "顯示人名地名專名線" else "显示人名地名专名线",
                             checked = settings.showProperNameUnderline,
@@ -331,7 +373,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 4: About / Source Code / Open Source License
+            // Section 4: About (Localized Chinese)
             item {
                 SectionHeader(if (isTc) "關於" else "关于")
                 Spacer(Modifier.height(8.dp))
@@ -351,8 +393,8 @@ fun SettingsScreen(
                         ListItem(
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             leadingContent = { Icon(Icons.Rounded.Code, contentDescription = null) },
-                            headlineContent = { Text("Source code") },
-                            supportingContent = { Text("github.com/yzqb/chineseaudiobible") },
+                            headlineContent = { Text(if (isTc) "原始碼" else "源代码") },
+                            supportingContent = { Text("github.com/yzqb/ChineseAudioBible") },
                             trailingContent = {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.OpenInNew,
@@ -369,7 +411,7 @@ fun SettingsScreen(
                         ListItem(
                             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                             leadingContent = { Icon(Icons.Rounded.Description, contentDescription = null) },
-                            headlineContent = { Text("Open source license") },
+                            headlineContent = { Text(if (isTc) "開源授權" else "开源协议") },
                             supportingContent = { Text("MIT License") },
                             modifier = Modifier.clickable { showLicenseDialog = true }
                         )
@@ -379,10 +421,45 @@ fun SettingsScreen(
         }
     }
 
+    if (showCustomSeekDialog) {
+        var input by remember { mutableStateOf(settings.seekIncrementSeconds.toString()) }
+        val parsed = input.toIntOrNull()
+        val valid = parsed != null && parsed in 1..120
+
+        AlertDialog(
+            onDismissRequest = { showCustomSeekDialog = false },
+            title = { Text(if (isTc) "自訂快退 / 快進時長" else "自定义快退 / 快进时长") },
+            text = {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { s -> input = s.filter { it.isDigit() }.take(3) },
+                    label = { Text(if (isTc) "秒數（1–120）" else "秒数（1–120）") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = valid,
+                    onClick = {
+                        showCustomSeekDialog = false
+                        if (parsed != null) viewModel.setSeekIncrementSeconds(parsed)
+                    }
+                ) { Text(if (isTc) "確定" else "确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomSeekDialog = false }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
+
     if (showLicenseDialog) {
         AlertDialog(
             onDismissRequest = { showLicenseDialog = false },
-            title = { Text("Open source license") },
+            title = { Text(if (isTc) "開源授權" else "开源协议") },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text(
@@ -398,14 +475,14 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
 
 ---
-Third-party Open Source Libraries (Apache-2.0):
+第三方开源组件（Apache-2.0）：
 • AndroidX Core, Activity, Lifecycle, DataStore
 • Jetpack Compose & Material 3
 • AndroidX Media3 (ExoPlayer & MediaSession)
 • OkHttp & Kotlinx Coroutines
 
-Scripture Text:
-• Chinese Union Version (eBible.org cmn-cu89s / cmn-cu89t, Public Domain)
+经文文本：
+• 中文和合本（公有领域，来源 eBible.org）
                         """.trimIndent(),
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -511,13 +588,9 @@ private fun AudioPackCard(
                             Text(if (isTraditional) "暫停" else "暂停")
                         }
                     }
-                    PackStatus.Verifying, is PackStatus.Extracting -> {
+                    PackStatus.Verifying -> {
                         Text(
-                            text = if (status is PackStatus.Verifying) {
-                                if (isTraditional) "校驗中…" else "校验中…"
-                            } else {
-                                if (isTraditional) "解壓中…" else "解压中…"
-                            },
+                            text = if (isTraditional) "校驗中…" else "校验中…",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -562,18 +635,6 @@ private fun AudioPackCard(
                 PackStatus.Verifying -> {
                     Spacer(Modifier.height(10.dp))
                     LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-                is PackStatus.Extracting -> {
-                    Spacer(Modifier.height(10.dp))
-                    LinearWavyProgressIndicator(
-                        progress = { status.progress },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = if (isTraditional) "正在解壓 ${status.doneFiles} / ${status.totalFiles}" else "正在解压 ${status.doneFiles} / ${status.totalFiles}",
-                        style = MaterialTheme.typography.labelMedium
-                    )
                 }
                 is PackStatus.Error -> {
                     Spacer(Modifier.height(8.dp))

@@ -32,6 +32,7 @@ class UserPreferences(private val context: Context) {
         val SHOW_PROPER_NAME_UNDERLINE = booleanPreferencesKey("show_proper_name_underline")
         val SHOW_CROSS_REFS = booleanPreferencesKey("show_cross_refs")
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+        val SEEK_INCREMENT_SEC = intPreferencesKey("seek_increment_sec")
         val AUTO_CONTINUE = booleanPreferencesKey("auto_continue")
         val AUTO_SCROLL = booleanPreferencesKey("auto_scroll")
         val LAST_BOOK_ID = intPreferencesKey("last_book_id")
@@ -58,6 +59,7 @@ class UserPreferences(private val context: Context) {
             showProperNameUnderline = p[Keys.SHOW_PROPER_NAME_UNDERLINE] ?: true,
             showCrossRefs = p[Keys.SHOW_CROSS_REFS] ?: true,
             playbackSpeed = (p[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.5f),
+            seekIncrementSeconds = (p[Keys.SEEK_INCREMENT_SEC] ?: 10).coerceIn(1, 120),
             autoContinueNextChapter = p[Keys.AUTO_CONTINUE] ?: true,
             autoScrollToActiveVerse = p[Keys.AUTO_SCROLL] ?: true,
             lastBookId = p[Keys.LAST_BOOK_ID] ?: 1,
@@ -105,6 +107,10 @@ class UserPreferences(private val context: Context) {
 
     suspend fun setPlaybackSpeed(speed: Float) {
         context.dataStore.edit { it[Keys.PLAYBACK_SPEED] = speed.coerceIn(0.5f, 2.5f) }
+    }
+
+    suspend fun setSeekIncrementSeconds(seconds: Int) {
+        context.dataStore.edit { it[Keys.SEEK_INCREMENT_SEC] = seconds.coerceIn(1, 120) }
     }
 
     suspend fun setAutoContinueNextChapter(enabled: Boolean) {

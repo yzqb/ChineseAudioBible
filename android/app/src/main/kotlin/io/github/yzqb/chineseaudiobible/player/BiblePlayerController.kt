@@ -2,7 +2,6 @@ package io.github.yzqb.chineseaudiobible.player
 
 import android.content.ComponentName
 import android.content.Context
-import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -31,13 +30,10 @@ import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-enum class SleepTimerOption(val minutes: Int?) {
-    OFF(null),
-    MIN_15(15),
-    MIN_30(30),
-    MIN_45(45),
-    MIN_60(60),
-    END_OF_CHAPTER(0)
+sealed interface SleepTimerMode {
+    data object Off : SleepTimerMode
+    data object EndOfChapter : SleepTimerMode
+    data class Minutes(val minutes: Int) : SleepTimerMode
 }
 
 data class PlaybackUiState(
@@ -48,7 +44,7 @@ data class PlaybackUiState(
     val durationMs: Long = 0L,
     val activeVerse: Int? = null,
     val playbackSpeed: Float = 1.0f,
-    val sleepOption: SleepTimerOption = SleepTimerOption.OFF,
+    val sleepMode: SleepTimerMode = SleepTimerMode.Off,
     val sleepRemainingMs: Long = 0L
 )
 
@@ -147,8 +143,8 @@ class BiblePlayerController(
         isTraditional: Boolean
     ) {
         scope.launch {
-            val file = audioPackManager.getChapterAudioFile(bookId, chapter)
-            if (file == null) {
+            val uri = audioPackManager.getChapterAudioUri(bookId, chapter)
+            if (uri == null) {
                 _missingAudioEvents.tryEmit(AudioPackConfig.testamentForBook(bookId))
                 return@launch
             }
@@ -165,7 +161,7 @@ class BiblePlayerController(
                 val artist = if (isTraditional) "中文和合本有聲聖經" else "中文和合本有声圣经"
 
                 val item = MediaItem.Builder()
-                    .setUri(Uri.fromFile(file))
+                    .setUri(uri)
                     .setMediaId("${bookId}_$chapter")
                     .setMediaMetadata(
                         MediaMetadata.Builder()
@@ -222,38 +218,81 @@ class BiblePlayerController(
     }
 
     fun seekTo(positionMs: Long) {
-        controller?.seekTo(positionMs.coerceAtLeast(0L))
-        _state.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
+        val clamped = positionMs.coerceAtLeast(0L)
+        controller?.seekTo(clamped)
+        _state.update { it.copy(positionMs = clamped) }
         persistCurrentPosition()
     }
 
+    fun seekBy(deltaMs: Long) {
+        val cur = _state.value
+        val maxDur = cur.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val target = (cur.positionMs + deltaMs).coerceIn(0L, maxDur)
+        seekTo(target)
+    }
+
+    fun skipToPreviousChapter() {
+        scope.launch {
+            val cur = _state.value
+            val bid = cur.playingBookId ?: return@launch
+            val ch = cur.playingChapter ?: return@launch
+            val prev = findPreviousChapter(bid, ch) ?: return@launch
+            val settings = userPreferences.settingsFlow.first()
+            _chapterChangedEvents.tryEmit(prev)
+            playChapterOrSeek(prev.first, prev.second, 0L, settings.isTraditional)
+        }
+    }
+
+    fun skipToNextChapter() {
+        scope.launch {
+            val cur = _state.value
+            val bid = cur.playingBookId ?: return@launch
+            val ch = cur.playingChapter ?: return@launch
+            val next = findNextChapter(bid, ch) ?: return@launch
+            val settings = userPreferences.settingsFlow.first()
+            _chapterChangedEvents.tryEmit(next)
+            playChapterOrSeek(next.first, next.second, 0L, settings.isTraditional)
+        }
+    }
+
+    private suspend fun findPreviousChapter(bookId: Int, chapter: Int): Pair<Int, Int>? {
+        val books = getBooks()
+        return if (chapter > 1) {
+            bookId to (chapter - 1)
+        } else {
+            val prevBook = books.firstOrNull { it.id == bookId - 1 } ?: return null
+            prevBook.id to prevBook.chapterCount
+        }
+    }
+
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.5f, 2.5f)
+        val clamped = (kotlin.math.round(speed * 20f) / 20f).coerceIn(0.5f, 2.0f)
         controller?.setPlaybackSpeed(clamped)
         _state.update { it.copy(playbackSpeed = clamped) }
         scope.launch { userPreferences.setPlaybackSpeed(clamped) }
     }
 
-    fun setSleepTimer(option: SleepTimerOption) {
+    fun setSleepTimer(mode: SleepTimerMode) {
         sleepJob?.cancel()
         sleepJob = null
-        when (option) {
-            SleepTimerOption.OFF -> {
-                _state.update { it.copy(sleepOption = SleepTimerOption.OFF, sleepRemainingMs = 0L) }
+        when (mode) {
+            SleepTimerMode.Off -> {
+                _state.update { it.copy(sleepMode = SleepTimerMode.Off, sleepRemainingMs = 0L) }
             }
-            SleepTimerOption.END_OF_CHAPTER -> {
-                _state.update { it.copy(sleepOption = SleepTimerOption.END_OF_CHAPTER, sleepRemainingMs = 0L) }
+            SleepTimerMode.EndOfChapter -> {
+                _state.update { it.copy(sleepMode = SleepTimerMode.EndOfChapter, sleepRemainingMs = 0L) }
             }
-            else -> {
-                val totalMs = (option.minutes ?: 15) * 60_000L
+            is SleepTimerMode.Minutes -> {
+                val safeMins = mode.minutes.coerceIn(1, 360)
+                val totalMs = safeMins * 60_000L
                 val deadline = System.currentTimeMillis() + totalMs
-                _state.update { it.copy(sleepOption = option, sleepRemainingMs = totalMs) }
+                _state.update { it.copy(sleepMode = SleepTimerMode.Minutes(safeMins), sleepRemainingMs = totalMs) }
                 sleepJob = scope.launch {
                     while (isActive) {
                         val rem = deadline - System.currentTimeMillis()
                         if (rem <= 0L) {
                             controller?.pause()
-                            _state.update { it.copy(sleepOption = SleepTimerOption.OFF, sleepRemainingMs = 0L) }
+                            _state.update { it.copy(sleepMode = SleepTimerMode.Off, sleepRemainingMs = 0L) }
                             break
                         }
                         _state.update { it.copy(sleepRemainingMs = rem) }
@@ -267,8 +306,8 @@ class BiblePlayerController(
     private fun handleChapterEnded() {
         scope.launch {
             val cur = _state.value
-            if (cur.sleepOption == SleepTimerOption.END_OF_CHAPTER) {
-                setSleepTimer(SleepTimerOption.OFF)
+            if (cur.sleepMode == SleepTimerMode.EndOfChapter) {
+                setSleepTimer(SleepTimerMode.Off)
                 return@launch
             }
             val settings = userPreferences.settingsFlow.first()
@@ -278,7 +317,7 @@ class BiblePlayerController(
             val ch = cur.playingChapter ?: return@launch
             val next = findNextChapter(bid, ch) ?: return@launch
             val (nextBook, nextCh) = next
-            if (audioPackManager.getChapterAudioFile(nextBook, nextCh) != null) {
+            if (audioPackManager.hasChapterAudio(nextBook, nextCh)) {
                 _chapterChangedEvents.tryEmit(nextBook to nextCh)
                 playChapterOrSeek(nextBook, nextCh, 0L, settings.isTraditional)
             }

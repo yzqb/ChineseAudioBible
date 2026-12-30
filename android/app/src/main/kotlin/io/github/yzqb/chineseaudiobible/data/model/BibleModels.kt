@@ -125,6 +125,7 @@ data class AppSettings(
     val showProperNameUnderline: Boolean = true,
     val showCrossRefs: Boolean = true,
     val playbackSpeed: Float = 1.0f,
+    val seekIncrementSeconds: Int = 10,
     val autoContinueNextChapter: Boolean = true,
     val autoScrollToActiveVerse: Boolean = true,
     val lastBookId: Int = 1,

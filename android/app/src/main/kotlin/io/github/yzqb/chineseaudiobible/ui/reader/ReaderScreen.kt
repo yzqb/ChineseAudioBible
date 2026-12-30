@@ -14,6 +14,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,36 +39,47 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Forward5
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -77,14 +89,15 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -96,6 +109,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,7 +119,7 @@ import io.github.yzqb.chineseaudiobible.data.model.Book
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.data.model.Verse
 import io.github.yzqb.chineseaudiobible.player.PlaybackUiState
-import io.github.yzqb.chineseaudiobible.player.SleepTimerOption
+import io.github.yzqb.chineseaudiobible.player.SleepTimerMode
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -135,10 +149,13 @@ fun ReaderScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showBookPicker by remember { mutableStateOf(false) }
-    var showPlayerSheet by remember { mutableStateOf(false) }
+    var showSpeedSheet by remember { mutableStateOf(false) }
+    var showSleepSheet by remember { mutableStateOf(false) }
     var selectedVerseForActions by remember { mutableStateOf<Verse?>(null) }
     var selectedFootnotesVerse by remember { mutableStateOf<Verse?>(null) }
-    var userScrolledAway by remember { mutableStateOf(false) }
+
+    val isDragged by listState.interactionSource.collectIsDraggedAsState()
+    var autoScrollPausedByDrag by remember { mutableStateOf(false) }
 
     val bookmarkedKeys = remember(bookmarks) {
         bookmarks.map { Triple(it.bookId, it.chapter, it.verse) }.toSet()
@@ -148,6 +165,40 @@ fun ReaderScreen(
         playback.playingBookId == readerState.currentBook?.id &&
             playback.playingChapter == readerState.currentChapter
     val activeVerseNum = if (isPlayingCurrentChapter) playback.activeVerse else null
+
+    val headerOffset = if (readerState.chapterInfo?.superscription(isTc) != null) 2 else 1
+
+    // Deterministic visibility check: is the active reading verse currently inside the viewport?
+    val activeVerseTargetIndex by remember(activeVerseNum, readerState.verses, headerOffset) {
+        derivedStateOf {
+            val vNum = activeVerseNum ?: return@derivedStateOf null
+            if (vNum == 0) return@derivedStateOf 1
+            val idx = readerState.verses.indexOfFirst { it.verse == vNum }
+            if (idx >= 0) idx + headerOffset else null
+        }
+    }
+
+    val isActiveVerseVisible by remember(listState, activeVerseTargetIndex) {
+        derivedStateOf {
+            val target = activeVerseTargetIndex ?: return@derivedStateOf true
+            val visible = listState.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) return@derivedStateOf true
+            visible.any { it.index == target }
+        }
+    }
+
+    LaunchedEffect(isDragged) {
+        if (isDragged && isPlayingCurrentChapter) {
+            autoScrollPausedByDrag = true
+        }
+    }
+
+    // Re-enable auto-scroll automatically when the active verse scrolls back into view
+    LaunchedEffect(isActiveVerseVisible) {
+        if (isActiveVerseVisible && !isDragged) {
+            autoScrollPausedByDrag = false
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.missingAudioEvents.collect { testament ->
@@ -161,12 +212,10 @@ fun ReaderScreen(
         }
     }
 
-    // Handle explicit scroll-to-verse navigation (startup restore / search / bookmarks / chapter switch)
     LaunchedEffect(readerState.scrollToVerseRequest, readerState.verses) {
         val targetVerse = readerState.scrollToVerseRequest ?: return@LaunchedEffect
         val idx = readerState.verses.indexOfFirst { it.verse == targetVerse }
         if (idx >= 0) {
-            val headerOffset = if (readerState.chapterInfo?.superscription(isTc) != null) 2 else 1
             listState.scrollToItem((idx + headerOffset).coerceAtLeast(0))
             viewModel.consumeScrollToVerseRequest()
         } else if (targetVerse == 1 && readerState.verses.isNotEmpty()) {
@@ -175,44 +224,28 @@ fun ReaderScreen(
         }
     }
 
-    // Persist reading position whenever scrolling settles so reopening returns to exact verse
-    LaunchedEffect(listState, readerState.verses, readerState.chapterInfo) {
+    // Persist reading position whenever scrolling settles
+    LaunchedEffect(listState, readerState.verses, headerOffset) {
         snapshotFlow { listState.isScrollInProgress }
             .distinctUntilChanged()
             .filter { inProgress -> !inProgress }
             .collect {
                 val verses = readerState.verses
                 if (verses.isEmpty()) return@collect
-                val headerOffset = if (readerState.chapterInfo?.superscription(isTc) != null) 2 else 1
                 val firstVerseIdx = (listState.firstVisibleItemIndex - headerOffset).coerceIn(0, verses.lastIndex)
                 viewModel.saveVisibleVerse(verses[firstVerseIdx].verse)
             }
     }
 
-    LaunchedEffect(listState.isScrollInProgress) {
-        if (listState.isScrollInProgress && playback.isPlaying && isPlayingCurrentChapter) {
-            userScrolledAway = true
-        }
-    }
-
-    LaunchedEffect(activeVerseNum, isPlayingCurrentChapter, settings.autoScrollToActiveVerse) {
+    // Auto-scroll smoothly to active verse while playing (unless user dragged away)
+    LaunchedEffect(activeVerseTargetIndex, isPlayingCurrentChapter, playback.isPlaying, settings.autoScrollToActiveVerse) {
         if (!settings.autoScrollToActiveVerse || !isPlayingCurrentChapter || !playback.isPlaying) return@LaunchedEffect
-        if (userScrolledAway) return@LaunchedEffect
-        val vNum = activeVerseNum ?: return@LaunchedEffect
-        if (vNum == 0) {
-            listState.animateScrollToItem(0)
-            return@LaunchedEffect
-        }
-        val idx = readerState.verses.indexOfFirst { it.verse == vNum }
-        if (idx >= 0) {
-            val headerOffset = if (readerState.chapterInfo?.superscription(isTc) != null) 2 else 1
-            val targetIndex = (idx + headerOffset).coerceAtLeast(0)
-            val visibleIndices = listState.layoutInfo.visibleItemsInfo.map { it.index }
-            val centerOk = visibleIndices.size >= 3 &&
-                targetIndex in visibleIndices.drop(1).dropLast(1)
-            if (!centerOk) {
-                listState.animateScrollToItem((targetIndex - 1).coerceAtLeast(0))
-            }
+        if (autoScrollPausedByDrag || isDragged) return@LaunchedEffect
+        val target = activeVerseTargetIndex ?: return@LaunchedEffect
+        val visibleIndices = listState.layoutInfo.visibleItemsInfo.map { it.index }
+        val comfortablyVisible = visibleIndices.size >= 3 && target in visibleIndices.drop(1).dropLast(1)
+        if (!comfortablyVisible) {
+            listState.animateScrollToItem((target - 1).coerceAtLeast(0))
         }
     }
 
@@ -223,7 +256,7 @@ fun ReaderScreen(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .navigationBarsPadding()
-                    .padding(bottom = 112.dp)
+                    .padding(bottom = 152.dp)
             )
         },
         topBar = {
@@ -291,7 +324,7 @@ fun ReaderScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = 8.dp,
-                    bottom = 148.dp
+                    bottom = 186.dp
                 )
             ) {
                 item(key = "chapter_header") {
@@ -359,7 +392,7 @@ fun ReaderScreen(
                         )
                         Surface(
                             onClick = {
-                                userScrolledAway = false
+                                autoScrollPausedByDrag = false
                                 viewModel.playFromSuperscription(chInfo)
                             },
                             shape = RoundedCornerShape(16.dp),
@@ -406,7 +439,7 @@ fun ReaderScreen(
                         isSearchHighlighted = isSearchHighlighted,
                         isBookmarked = isBookmarked,
                         onClick = {
-                            userScrolledAway = false
+                            autoScrollPausedByDrag = false
                             viewModel.playFromVerse(verse)
                         },
                         onLongClick = { selectedVerseForActions = verse },
@@ -444,49 +477,60 @@ fun ReaderScreen(
                 }
             }
 
+            // Solid Material 3 ExtendedFloatingActionButton whenever the active verse scrolls off-screen
             AnimatedVisibility(
-                visible = userScrolledAway && playback.isPlaying && isPlayingCurrentChapter && activeVerseNum != null,
+                visible = isPlayingCurrentChapter && activeVerseTargetIndex != null && !isActiveVerseVisible,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 112.dp)
+                    .padding(bottom = 166.dp)
             ) {
-                AssistChip(
+                ExtendedFloatingActionButton(
                     onClick = {
-                        userScrolledAway = false
-                        val vNum = activeVerseNum ?: return@AssistChip
-                        val idx = readerState.verses.indexOfFirst { it.verse == vNum }
-                        if (idx >= 0) {
-                            scope.launch {
-                                val headerOffset = if (readerState.chapterInfo?.superscription(isTc) != null) 2 else 1
-                                listState.animateScrollToItem((idx + headerOffset - 1).coerceAtLeast(0))
-                            }
+                        autoScrollPausedByDrag = false
+                        val target = activeVerseTargetIndex ?: return@ExtendedFloatingActionButton
+                        scope.launch {
+                            listState.animateScrollToItem((target - 1).coerceAtLeast(0))
                         }
                     },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    icon = {
+                        Icon(
+                            Icons.Rounded.MyLocation,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
                     },
-                    label = { Text(if (isTc) "回到朗讀位置" else "回到朗读位置") }
+                    text = {
+                        Text(if (isTc) "回到朗讀位置" else "回到朗读位置")
+                    }
                 )
             }
 
+            // 3-Row Podcast-Style Floating Audio Player Dock
             FloatingAudioPlayerDock(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 playback = playback,
+                seekIncrementSeconds = settings.seekIncrementSeconds,
                 isPlayingCurrentChapter = isPlayingCurrentChapter,
                 isTraditional = isTc,
+                onSeekTo = { viewModel.seekTo(it) },
                 onPrevChapter = { viewModel.goToPreviousChapter() },
-                onNextChapter = { viewModel.goToNextChapter() },
+                onSeekBack = { viewModel.seekBackward() },
                 onTogglePlay = {
-                    userScrolledAway = false
+                    autoScrollPausedByDrag = false
                     viewModel.togglePlayPause()
                 },
-                onOpenControls = { showPlayerSheet = true }
+                onSeekForward = { viewModel.seekForward() },
+                onNextChapter = { viewModel.goToNextChapter() },
+                onOpenSpeed = { showSpeedSheet = true },
+                onOpenSleepTimer = { showSleepSheet = true }
             )
         }
     }
@@ -506,15 +550,27 @@ fun ReaderScreen(
         )
     }
 
-    if (showPlayerSheet) {
-        PlayerControlSheet(
-            playback = playback,
-            settings = settings,
-            onSeek = { viewModel.seekTo(it) },
+    // Independent Speed Control Sheet
+    if (showSpeedSheet) {
+        SpeedControlSheet(
+            currentSpeed = playback.playbackSpeed,
+            isTraditional = isTc,
             onSetSpeed = { viewModel.setPlaybackSpeed(it) },
-            onSetSleepTimer = { viewModel.setSleepTimer(it) },
-            onToggleAutoContinue = { viewModel.setAutoContinueNextChapter(it) },
-            onDismiss = { showPlayerSheet = false }
+            onDismiss = { showSpeedSheet = false }
+        )
+    }
+
+    // Independent Sleep Timer Sheet
+    if (showSleepSheet) {
+        SleepTimerSheet(
+            sleepMode = playback.sleepMode,
+            sleepRemainingMs = playback.sleepRemainingMs,
+            isTraditional = isTc,
+            onSelectMode = { mode ->
+                viewModel.setSleepTimer(mode)
+                showSleepSheet = false
+            },
+            onDismiss = { showSleepSheet = false }
         )
     }
 
@@ -538,7 +594,7 @@ fun ReaderScreen(
                     leadingContent = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
                     modifier = Modifier.clickable {
                         selectedVerseForActions = null
-                        userScrolledAway = false
+                        autoScrollPausedByDrag = false
                         viewModel.playFromVerse(verse)
                     }
                 )
@@ -776,23 +832,32 @@ private fun VerseItemRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun FloatingAudioPlayerDock(
     modifier: Modifier = Modifier,
     playback: PlaybackUiState,
+    seekIncrementSeconds: Int,
     isPlayingCurrentChapter: Boolean,
     isTraditional: Boolean,
+    onSeekTo: (Long) -> Unit,
     onPrevChapter: () -> Unit,
-    onNextChapter: () -> Unit,
+    onSeekBack: () -> Unit,
     onTogglePlay: () -> Unit,
-    onOpenControls: () -> Unit
+    onSeekForward: () -> Unit,
+    onNextChapter: () -> Unit,
+    onOpenSpeed: () -> Unit,
+    onOpenSleepTimer: () -> Unit
 ) {
-    val progress = if (isPlayingCurrentChapter && playback.durationMs > 0L) {
-        (playback.positionMs.toFloat() / playback.durationMs).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
+    val activePosMs = if (isPlayingCurrentChapter) playback.positionMs else 0L
+    val activeDurMs = if (isPlayingCurrentChapter) playback.durationMs else 0L
+    val canScrub = isPlayingCurrentChapter && activeDurMs > 0L
+
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubValue by remember { mutableFloatStateOf(0f) }
+
+    val displayedPosMs = if (isScrubbing) scrubValue.toLong() else activePosMs
+    val sliderMax = activeDurMs.coerceAtLeast(1L).toFloat()
+    val sliderVal = displayedPosMs.toFloat().coerceIn(0f, sliderMax)
 
     val playCorner by animateDpAsState(
         targetValue = if (playback.isPlaying && isPlayingCurrentChapter) 14.dp else 26.dp,
@@ -815,132 +880,416 @@ private fun FloatingAudioPlayerDock(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
+            // Row 1: Zero-padded timeline on left; independent Speed & Sleep Timer pills on right
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenControls),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = formatDurationMs(if (isPlayingCurrentChapter) playback.positionMs else 0L),
+                    text = "${formatDurationMs(displayedPosMs)} / ${formatDurationMs(activeDurMs)}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.width(10.dp))
-                LinearWavyProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(10.dp),
-                    amplitude = { if (playback.isPlaying && isPlayingCurrentChapter) 0.7f else 0f }
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = formatDurationMs(if (isPlayingCurrentChapter) playback.durationMs else 0L),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = onOpenSpeed,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = "${trimSpeed(playback.playbackSpeed)}x",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+
+                    val sleepActive = playback.sleepMode != SleepTimerMode.Off
+                    Surface(
+                        onClick = onOpenSleepTimer,
+                        shape = CircleShape,
+                        color = if (sleepActive) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Timer,
+                                contentDescription = if (isTraditional) "睡眠定時" else "睡眠定时",
+                                modifier = Modifier.size(15.dp),
+                                tint = if (sleepActive) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            if (sleepActive) {
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = when (playback.sleepMode) {
+                                        SleepTimerMode.EndOfChapter -> if (isTraditional) "本章後" else "本章后"
+                                        is SleepTimerMode.Minutes -> formatDurationMs(playback.sleepRemainingMs)
+                                        SleepTimerMode.Off -> ""
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
-            Spacer(Modifier.height(6.dp))
+            // Row 2: Full-width directly draggable Slider (no popup!)
+            Slider(
+                value = sliderVal,
+                onValueChange = {
+                    isScrubbing = true
+                    scrubValue = it
+                },
+                onValueChangeFinished = {
+                    onSeekTo(scrubValue.toLong())
+                    isScrubbing = false
+                },
+                valueRange = 0f..sliderMax,
+                enabled = canScrub,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(30.dp)
+            )
+
+            // Row 3: 5 Podcast Transport Controls
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                IconButton(onClick = onPrevChapter) {
+                    Icon(
+                        Icons.Rounded.SkipPrevious,
+                        contentDescription = "上一章",
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+
+                SeekStepButton(
+                    seconds = seekIncrementSeconds,
+                    isForward = false,
+                    enabled = isPlayingCurrentChapter,
+                    onClick = onSeekBack
+                )
+
+                Surface(
+                    onClick = onTogglePlay,
+                    shape = RoundedCornerShape(playCorner),
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(52.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (playback.isPlaying && isPlayingCurrentChapter) {
+                                Icons.Rounded.Pause
+                            } else {
+                                Icons.Rounded.PlayArrow
+                            },
+                            contentDescription = if (playback.isPlaying) "暂停" else "播放",
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+
+                SeekStepButton(
+                    seconds = seekIncrementSeconds,
+                    isForward = true,
+                    enabled = isPlayingCurrentChapter,
+                    onClick = onSeekForward
+                )
+
+                IconButton(onClick = onNextChapter) {
+                    Icon(
+                        Icons.Rounded.SkipNext,
+                        contentDescription = "下一章",
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeekStepButton(
+    seconds: Int,
+    isForward: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val presetIcon = when {
+        !isForward && seconds == 5 -> Icons.Rounded.Replay5
+        !isForward && seconds == 10 -> Icons.Rounded.Replay10
+        isForward && seconds == 5 -> Icons.Rounded.Forward5
+        isForward && seconds == 10 -> Icons.Rounded.Forward10
+        else -> null
+    }
+    IconButton(onClick = onClick, enabled = enabled) {
+        if (presetIcon != null) {
+            Icon(
+                imageVector = presetIcon,
+                contentDescription = if (isForward) "快进 $seconds 秒" else "快退 $seconds 秒",
+                modifier = Modifier.size(26.dp)
+            )
+        } else {
+            // Clean custom-seconds badge (e.g. 15s or user custom)
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (isForward) Icons.Rounded.Update else Icons.Rounded.Replay,
+                    contentDescription = if (isForward) "快进 $seconds 秒" else "快退 $seconds 秒",
+                    modifier = Modifier.size(28.dp)
+                )
+                Text(
+                    text = "$seconds",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SpeedControlSheet(
+    currentSpeed: Float,
+    isTraditional: Boolean,
+    onSetSpeed: (Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val row1 = listOf(0.5f, 0.75f, 1.0f)
+    val row2 = listOf(1.25f, 1.5f, 2.0f)
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Text(
+                text = "播放倍速",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(14.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Surface(
-                    onClick = onOpenControls,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer
+                FilledTonalIconButton(
+                    onClick = { onSetSpeed((currentSpeed - 0.1f).coerceAtLeast(0.5f)) },
+                    enabled = currentSpeed > 0.51f
                 ) {
-                    Text(
-                        text = "${trimSpeed(playback.playbackSpeed)}x",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                    )
+                    Icon(Icons.Rounded.Remove, contentDescription = "减速")
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onPrevChapter) {
-                        Icon(
-                            Icons.Rounded.SkipPrevious,
-                            contentDescription = "上一章",
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        onClick = onTogglePlay,
-                        shape = RoundedCornerShape(playCorner),
-                        color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(52.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (playback.isPlaying && isPlayingCurrentChapter) {
-                                    Icons.Rounded.Pause
-                                } else {
-                                    Icons.Rounded.PlayArrow
-                                },
-                                contentDescription = if (playback.isPlaying) "暂停" else "播放",
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(onClick = onNextChapter) {
-                        Icon(
-                            Icons.Rounded.SkipNext,
-                            contentDescription = "下一章",
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
+                Text(
+                    text = "${trimSpeed(currentSpeed)}x",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
 
-                val sleepActive = playback.sleepOption != SleepTimerOption.OFF
-                Surface(
-                    onClick = onOpenControls,
-                    shape = CircleShape,
-                    color = if (sleepActive) {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    }
+                FilledTonalIconButton(
+                    onClick = { onSetSpeed((currentSpeed + 0.1f).coerceAtMost(2.0f)) },
+                    enabled = currentSpeed < 1.99f
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Rounded.Timer,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = if (sleepActive) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                        if (sleepActive) {
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = when (playback.sleepOption) {
-                                    SleepTimerOption.END_OF_CHAPTER -> "本章"
-                                    else -> "${(playback.sleepRemainingMs / 60_000L) + 1}m"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                        }
-                    }
+                    Icon(Icons.Rounded.Add, contentDescription = "加速")
                 }
             }
+
+            Spacer(Modifier.height(8.dp))
+            Slider(
+                value = currentSpeed.coerceIn(0.5f, 2.0f),
+                onValueChange = { onSetSpeed(it) },
+                valueRange = 0.5f..2.0f,
+                steps = 29 // 0.05x steps across 0.5..2.0
+            )
+
+            Spacer(Modifier.height(12.dp))
+            listOf(row1, row2).forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    row.forEach { spd ->
+                        val selected = kotlin.math.abs(currentSpeed - spd) < 0.03f
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSetSpeed(spd) },
+                            label = {
+                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Text("${trimSpeed(spd)}x", maxLines = 1)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SleepTimerSheet(
+    sleepMode: SleepTimerMode,
+    sleepRemainingMs: Long,
+    isTraditional: Boolean,
+    onSelectMode: (SleepTimerMode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var showCustomDialog by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 24.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (isTraditional) "睡眠定時關閉" else "睡眠定时关闭",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (sleepMode is SleepTimerMode.Minutes && sleepRemainingMs > 0L) {
+                    Text(
+                        text = (if (isTraditional) "剩餘 " else "剩余 ") + formatDurationMs(sleepRemainingMs),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            val itemsList: List<Pair<SleepTimerMode, String>> = listOf(
+                SleepTimerMode.Off to (if (isTraditional) "關閉" else "关闭"),
+                SleepTimerMode.EndOfChapter to (if (isTraditional) "當前章播完後停止" else "当前章播完后停止"),
+                SleepTimerMode.Minutes(15) to (if (isTraditional) "15 分鐘" else "15 分钟"),
+                SleepTimerMode.Minutes(30) to (if (isTraditional) "30 分鐘" else "30 分钟"),
+                SleepTimerMode.Minutes(60) to (if (isTraditional) "1 小時" else "1 小时"),
+                SleepTimerMode.Minutes(120) to (if (isTraditional) "2 小時" else "2 小时")
+            )
+
+            itemsList.forEach { (mode, label) ->
+                val isSelected = sleepMode == mode
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            text = label,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    trailingContent = {
+                        if (isSelected) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    },
+                    modifier = Modifier.clickable { onSelectMode(mode) }
+                )
+            }
+
+            val isCustomActive = sleepMode is SleepTimerMode.Minutes &&
+                sleepMode.minutes !in setOf(15, 30, 60, 120)
+            ListItem(
+                headlineContent = {
+                    val text = if (isCustomActive) {
+                        val mins = (sleepMode as SleepTimerMode.Minutes).minutes
+                        if (isTraditional) "自訂時間（${mins} 分鐘）" else "自定义时间（${mins} 分钟）"
+                    } else {
+                        if (isTraditional) "自訂時間…" else "自定义时间…"
+                    }
+                    Text(
+                        text = text,
+                        fontWeight = if (isCustomActive) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isCustomActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    )
+                },
+                trailingContent = {
+                    if (isCustomActive) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                },
+                modifier = Modifier.clickable { showCustomDialog = true }
+            )
+        }
+    }
+
+    if (showCustomDialog) {
+        var input by remember { mutableStateOf("") }
+        val parsed = input.toIntOrNull()
+        val valid = parsed != null && parsed in 1..360
+
+        AlertDialog(
+            onDismissRequest = { showCustomDialog = false },
+            title = { Text(if (isTraditional) "自訂睡眠定時" else "自定义睡眠定时") },
+            text = {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { s -> input = s.filter { it.isDigit() }.take(3) },
+                    label = { Text(if (isTraditional) "分鐘數（1–360）" else "分钟数（1–360）") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = valid,
+                    onClick = {
+                        showCustomDialog = false
+                        if (parsed != null) onSelectMode(SleepTimerMode.Minutes(parsed))
+                    }
+                ) { Text(if (isTraditional) "確定" else "确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomDialog = false }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 }
 
@@ -1109,131 +1458,23 @@ private fun BookChapterPickerSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PlayerControlSheet(
-    playback: PlaybackUiState,
-    settings: AppSettings,
-    onSeek: (Long) -> Unit,
-    onSetSpeed: (Float) -> Unit,
-    onSetSleepTimer: (SleepTimerOption) -> Unit,
-    onToggleAutoContinue: (Boolean) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val isTc = settings.isTraditional
-    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
-
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 28.dp)
-        ) {
-            Text(
-                text = "播放控制",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(12.dp))
-
-            val dur = playback.durationMs.coerceAtLeast(1L)
-            var dragPos by remember(playback.positionMs) { mutableStateOf(playback.positionMs.toFloat()) }
-            Slider(
-                value = dragPos.coerceIn(0f, dur.toFloat()),
-                onValueChange = { dragPos = it },
-                onValueChangeFinished = { onSeek(dragPos.toLong()) },
-                valueRange = 0f..dur.toFloat()
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(formatDurationMs(dragPos.toLong()), style = MaterialTheme.typography.labelMedium)
-                Text(formatDurationMs(playback.durationMs), style = MaterialTheme.typography.labelMedium)
-            }
-
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "播放倍速",
-                style = MaterialTheme.typography.titleMedium
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                speeds.forEach { spd ->
-                    val selected = kotlin.math.abs(playback.playbackSpeed - spd) < 0.05f
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSetSpeed(spd) },
-                        label = { Text("${trimSpeed(spd)}x", maxLines = 1) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = if (isTc) "睡眠定時關閉" else "睡眠定时关闭",
-                style = MaterialTheme.typography.titleMedium
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val options = listOf(
-                    SleepTimerOption.OFF to (if (isTc) "關閉" else "关闭"),
-                    SleepTimerOption.MIN_15 to "15m",
-                    SleepTimerOption.MIN_30 to "30m",
-                    SleepTimerOption.MIN_45 to "45m",
-                    SleepTimerOption.MIN_60 to "60m",
-                    SleepTimerOption.END_OF_CHAPTER to "本章"
-                )
-                options.forEach { (opt, label) ->
-                    FilterChip(
-                        selected = playback.sleepOption == opt,
-                        onClick = { onSetSleepTimer(opt) },
-                        label = { Text(label, maxLines = 1) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = if (isTc) "播完自動連播下一章" else "播完自动连播下一章",
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Switch(
-                    checked = settings.autoContinueNextChapter,
-                    onCheckedChange = onToggleAutoContinue
-                )
-            }
-        }
+private fun formatDurationMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val hrs = totalSec / 3600L
+    val min = (totalSec % 3600L) / 60L
+    val sec = totalSec % 60L
+    return if (hrs > 0L) {
+        "%02d:%02d:%02d".format(hrs, min, sec)
+    } else {
+        "%02d:%02d".format(min, sec)
     }
 }
 
-private fun formatDurationMs(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val min = totalSec / 60L
-    val sec = totalSec % 60L
-    return "%d:%02d".format(min, sec)
-}
-
 private fun trimSpeed(speed: Float): String {
-    return if (speed == speed.toInt().toFloat()) {
-        "${speed.toInt()}.0"
+    val rounded = kotlin.math.round(speed * 100f) / 100f
+    return if (rounded == rounded.toInt().toFloat()) {
+        "${rounded.toInt()}.0"
     } else {
-        speed.toString().trimEnd('0').trimEnd('.')
+        rounded.toString().trimEnd('0').trimEnd('.')
     }
 }
