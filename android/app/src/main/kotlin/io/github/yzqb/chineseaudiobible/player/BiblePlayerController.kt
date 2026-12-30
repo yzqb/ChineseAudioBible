@@ -7,6 +7,8 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import io.github.yzqb.chineseaudiobible.audio.AudioLoadException
+import io.github.yzqb.chineseaudiobible.audio.AudioLoadFailureReason
 import io.github.yzqb.chineseaudiobible.audio.AudioPackConfig
 import io.github.yzqb.chineseaudiobible.audio.AudioPackManager
 import io.github.yzqb.chineseaudiobible.data.db.BibleDatabase
@@ -35,6 +37,11 @@ sealed interface SleepTimerMode {
     data object EndOfChapter : SleepTimerMode
     data class Minutes(val minutes: Int) : SleepTimerMode
 }
+
+data class AudioLoadErrorEvent(
+    val testament: Testament,
+    val reason: AudioLoadFailureReason
+)
 
 data class PlaybackUiState(
     val playingBookId: Int? = null,
@@ -71,14 +78,17 @@ class BiblePlayerController(
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
-    private val _missingAudioEvents = MutableSharedFlow<Testament>(extraBufferCapacity = 1)
-    val missingAudioEvents: SharedFlow<Testament> = _missingAudioEvents.asSharedFlow()
+    private val _missingAudioEvents = MutableSharedFlow<AudioLoadErrorEvent>(extraBufferCapacity = 1)
+    val missingAudioEvents: SharedFlow<AudioLoadErrorEvent> = _missingAudioEvents.asSharedFlow()
 
     private val _chapterChangedEvents = MutableSharedFlow<Pair<Int, Int>>(extraBufferCapacity = 1)
     val chapterChangedEvents: SharedFlow<Pair<Int, Int>> = _chapterChangedEvents.asSharedFlow()
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (_state.value.isBuffering || (controller?.mediaItemCount ?: 0) == 0) {
+                return
+            }
             _state.update { it.copy(isPlaying = isPlaying) }
             if (!isPlaying) {
                 persistCurrentPosition()
@@ -110,7 +120,7 @@ class BiblePlayerController(
         pollJob = scope.launch {
             while (isActive) {
                 val mc = controller
-                if (mc != null && mc.isConnected) {
+                if (mc != null && mc.isConnected && !_state.value.isBuffering && mc.mediaItemCount > 0) {
                     val pos = mc.currentPosition.coerceAtLeast(0L)
                     val dur = mc.duration.takeIf { it > 0L } ?: _state.value.durationMs
                     val active = VerseTimestampLocator.locateActiveVerse(
@@ -138,6 +148,29 @@ class BiblePlayerController(
         }
     }
 
+    fun stopAndReset() {
+        chapterLoadJob?.cancel()
+        chapterLoadJob = null
+        controller?.let { mc ->
+            if (mc.isConnected) {
+                mc.stop()
+                mc.clearMediaItems()
+            }
+        }
+        audioPackManager.setActivePlayingChapter(null, null)
+        _state.update {
+            it.copy(
+                playingBookId = null,
+                playingChapter = null,
+                isPlaying = false,
+                isBuffering = false,
+                positionMs = 0L,
+                durationMs = 0L,
+                activeVerse = null
+            )
+        }
+    }
+
     fun playChapterOrSeek(
         bookId: Int,
         chapter: Int,
@@ -146,8 +179,25 @@ class BiblePlayerController(
         autoPlay: Boolean = true
     ) {
         chapterLoadJob?.cancel()
+        val prevState = _state.value
+        val switchingChapter = prevState.playingBookId != bookId || prevState.playingChapter != chapter
+        val targetMs = (seekMs ?: 0L).coerceAtLeast(0L)
+
+        // Stop old chapter audio immediately when switching playback to another chapter,
+        // even before the new chapter finishes resolving or downloading.
+        if (switchingChapter) {
+            controller?.let { mc ->
+                if (mc.isConnected) {
+                    mc.stop()
+                    mc.clearMediaItems()
+                }
+            }
+            audioPackManager.setActivePlayingChapter(null, null)
+        }
+
         chapterLoadJob = scope.launch {
             val settings = userPreferences.settingsFlow.first()
+            val chInfo = bibleDatabase.getChapterInfo(bookId, chapter)
             var uri = audioPackManager.getChapterAudioUri(bookId, chapter)
             if (uri == null) {
                 // Tier 3: online stream-into-cache (shows buffering indicator while fetching ~450 KB)
@@ -156,7 +206,10 @@ class BiblePlayerController(
                         playingBookId = bookId,
                         playingChapter = chapter,
                         isBuffering = true,
-                        isPlaying = false
+                        isPlaying = false,
+                        positionMs = targetMs,
+                        durationMs = chInfo?.durationMs ?: 0L,
+                        activeVerse = null
                     )
                 }
                 val fetched = audioPackManager.resolveOrFetchChapterAudio(
@@ -166,19 +219,36 @@ class BiblePlayerController(
                 )
                 uri = fetched.getOrNull()
                 if (uri == null) {
-                    _state.update { it.copy(isBuffering = false) }
-                    _missingAudioEvents.tryEmit(AudioPackConfig.testamentForBook(bookId))
+                    _state.update {
+                        it.copy(
+                            playingBookId = null,
+                            playingChapter = null,
+                            isBuffering = false,
+                            isPlaying = false,
+                            positionMs = 0L,
+                            durationMs = 0L,
+                            activeVerse = null
+                        )
+                    }
+                    val reason = (fetched.exceptionOrNull() as? AudioLoadException)?.reason
+                        ?: AudioLoadFailureReason.FAILED
+                    _missingAudioEvents.tryEmit(
+                        AudioLoadErrorEvent(
+                            testament = AudioPackConfig.testamentForBook(bookId),
+                            reason = reason
+                        )
+                    )
                     return@launch
                 }
             }
 
             val mc = ensureConnected()
             val cur = _state.value
-            val sameChapter = cur.playingBookId == bookId &&
+            val sameChapter = !switchingChapter &&
+                cur.playingBookId == bookId &&
                 cur.playingChapter == chapter &&
                 mc.mediaItemCount > 0 &&
                 !cur.isBuffering
-            val targetMs = (seekMs ?: 0L).coerceAtLeast(0L)
 
             audioPackManager.setActivePlayingChapter(bookId, chapter)
 
@@ -202,7 +272,6 @@ class BiblePlayerController(
                     )
                     .build()
 
-                val chInfo = bibleDatabase.getChapterInfo(bookId, chapter)
                 mc.playWhenReady = autoPlay
                 mc.setMediaItem(item, targetMs)
                 mc.prepare()
@@ -259,6 +328,10 @@ class BiblePlayerController(
     fun togglePlayPause(currentViewBookId: Int, currentViewChapter: Int, isTraditional: Boolean) {
         scope.launch {
             val cur = _state.value
+            if (cur.isBuffering) {
+                stopAndReset()
+                return@launch
+            }
             val mc = controller
             if (mc != null && mc.isConnected && mc.isPlaying) {
                 mc.pause()
@@ -301,10 +374,14 @@ class BiblePlayerController(
             val bid = cur.playingBookId ?: return@launch
             val ch = cur.playingChapter ?: return@launch
             val prev = findPreviousChapter(bid, ch) ?: return@launch
-            val wasPlaying = controller?.isPlaying ?: cur.isPlaying
+            val wasPlaying = (controller?.isPlaying ?: cur.isPlaying) || cur.isBuffering
             val settings = userPreferences.settingsFlow.first()
             _chapterChangedEvents.tryEmit(prev)
-            playChapterOrSeek(prev.first, prev.second, 0L, settings.isTraditional, autoPlay = wasPlaying)
+            if (wasPlaying) {
+                playChapterOrSeek(prev.first, prev.second, 0L, settings.isTraditional, autoPlay = true)
+            } else {
+                stopAndReset()
+            }
         }
     }
 
@@ -314,10 +391,14 @@ class BiblePlayerController(
             val bid = cur.playingBookId ?: return@launch
             val ch = cur.playingChapter ?: return@launch
             val next = findNextChapter(bid, ch) ?: return@launch
-            val wasPlaying = controller?.isPlaying ?: cur.isPlaying
+            val wasPlaying = (controller?.isPlaying ?: cur.isPlaying) || cur.isBuffering
             val settings = userPreferences.settingsFlow.first()
             _chapterChangedEvents.tryEmit(next)
-            playChapterOrSeek(next.first, next.second, 0L, settings.isTraditional, autoPlay = wasPlaying)
+            if (wasPlaying) {
+                playChapterOrSeek(next.first, next.second, 0L, settings.isTraditional, autoPlay = true)
+            } else {
+                stopAndReset()
+            }
         }
     }
 

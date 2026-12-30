@@ -1,6 +1,8 @@
 package io.github.yzqb.chineseaudiobible.audio
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.StatFs
 import io.github.yzqb.chineseaudiobible.data.model.AudioDownloadSource
@@ -11,10 +13,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -22,9 +27,24 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InterruptedIOException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+
+enum class AudioLoadFailureReason {
+    NO_NETWORK,
+    TIMEOUT,
+    FAILED
+}
+
+class AudioLoadException(
+    val reason: AudioLoadFailureReason,
+    cause: Throwable? = null
+) : Exception(cause?.message ?: reason.name, cause)
 
 sealed interface PackStatus {
     data class NotInstalled(val partialBytes: Long = 0L) : PackStatus
@@ -55,6 +75,20 @@ class AudioPackManager(private val context: Context) {
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .build()
+
+    private val chapterStreamClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    private val proxyChapterStreamClient = chapterStreamClient.newBuilder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
         .build()
 
     private val audioDir: File = File(context.filesDir, "audio").apply { mkdirs() }
@@ -124,6 +158,13 @@ class AudioPackManager(private val context: Context) {
         }
     }
 
+    fun isNetworkAvailable(): Boolean = runCatching {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(true)
+
     /**
      * 3-tier resolution: Offline pack -> Local LRU stream cache -> Online fetch into cache.
      * Concurrent calls for the same chapter share a single network request.
@@ -134,18 +175,34 @@ class AudioPackManager(private val context: Context) {
         source: AudioDownloadSource
     ): Result<Uri> {
         getChapterAudioUri(bookId, chapter)?.let { return Result.success(it) }
+        if (!isNetworkAvailable()) {
+            return Result.failure(AudioLoadException(AudioLoadFailureReason.NO_NETWORK))
+        }
 
         val name = AudioFileMapper.formatAudioFileName(bookId, chapter)
         val newDeferred = CompletableDeferred<Result<Uri>>()
         val existing = inFlightChapterFetches.putIfAbsent(name, newDeferred)
         if (existing != null) {
-            return existing.await()
+            return try {
+                existing.await()
+            } catch (ce: CancellationException) {
+                if (currentCoroutineContext().isActive) {
+                    // Existing creator was cancelled by another caller; retry cleanly
+                    resolveOrFetchChapterAudio(bookId, chapter, source)
+                } else {
+                    throw ce
+                }
+            }
         }
 
         val result = try {
             withContext(Dispatchers.IO) {
                 fetchChapterIntoCache(name, source)
             }
+        } catch (ce: CancellationException) {
+            inFlightChapterFetches.remove(name, newDeferred)
+            newDeferred.cancel(ce)
+            throw ce
         } finally {
             inFlightChapterFetches.remove(name, newDeferred)
         }
@@ -155,12 +212,16 @@ class AudioPackManager(private val context: Context) {
 
     fun prefetchChapterAsync(bookId: Int, chapter: Int, source: AudioDownloadSource) {
         if (getChapterAudioUri(bookId, chapter) != null) return
+        if (!isNetworkAvailable()) return
         scope.launch {
             runCatching { resolveOrFetchChapterAudio(bookId, chapter, source) }
         }
     }
 
-    private fun fetchChapterIntoCache(canonicalName: String, source: AudioDownloadSource): Result<Uri> {
+    private suspend fun fetchChapterIntoCache(
+        canonicalName: String,
+        source: AudioDownloadSource
+    ): Result<Uri> {
         if (zipEntries.containsKey(canonicalName)) {
             return Result.success(Uri.parse("zipaudio://pack/$canonicalName"))
         }
@@ -171,16 +232,29 @@ class AudioPackManager(private val context: Context) {
         }
 
         val urls = AudioPackConfig.candidateChapterUrls(canonicalName, source)
+        val client = if (source == AudioDownloadSource.GH_PROXY && urls.size > 1) {
+            proxyChapterStreamClient
+        } else {
+            chapterStreamClient
+        }
         val part = File(streamCacheDir, "$canonicalName.part")
         var lastError: Throwable? = null
+        var sawTimeout = false
 
         for (url in urls) {
+            currentCoroutineContext().ensureActive()
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "ChineseAudioBible-Android/1.0")
+                .build()
+            val call = client.newCall(req)
+            val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+                if (cause is CancellationException) {
+                    call.cancel()
+                }
+            }
             try {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "ChineseAudioBible-Android/1.0")
-                    .build()
-                httpClient.newCall(req).execute().use { resp ->
+                call.execute().use { resp ->
                     if (!resp.isSuccessful) {
                         lastError = IllegalStateException("HTTP ${resp.code}")
                         return@use
@@ -193,6 +267,7 @@ class AudioPackManager(private val context: Context) {
                         val buf = ByteArray(32 * 1024)
                         val input = body.byteStream()
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val n = input.read(buf)
                             if (n == -1) break
                             fos.write(buf, 0, n)
@@ -224,10 +299,36 @@ class AudioPackManager(private val context: Context) {
                 throw ce
             } catch (e: Exception) {
                 part.delete()
+                if (!currentCoroutineContext().isActive) {
+                    throw CancellationException("Chapter fetch cancelled", e)
+                }
+                if (isTimeoutError(e)) {
+                    sawTimeout = true
+                }
                 lastError = e
+            } finally {
+                cancelHandle.dispose()
             }
         }
-        return Result.failure(lastError ?: IllegalStateException("Failed to fetch chapter audio"))
+
+        val reason = when {
+            !isNetworkAvailable() -> AudioLoadFailureReason.NO_NETWORK
+            sawTimeout -> AudioLoadFailureReason.TIMEOUT
+            lastError is UnknownHostException || lastError is NoRouteToHostException -> {
+                if (isNetworkAvailable()) AudioLoadFailureReason.FAILED else AudioLoadFailureReason.NO_NETWORK
+            }
+            else -> AudioLoadFailureReason.FAILED
+        }
+        return Result.failure(AudioLoadException(reason, lastError))
+    }
+
+    private fun isTimeoutError(e: Throwable): Boolean {
+        if (e is SocketTimeoutException) return true
+        if (e is InterruptedIOException) {
+            val msg = e.message?.lowercase().orEmpty()
+            return "timeout" in msg || "timed out" in msg
+        }
+        return false
     }
 
     private fun hasValidOggHeader(file: File): Boolean {

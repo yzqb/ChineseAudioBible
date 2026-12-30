@@ -261,10 +261,10 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
     fun goToPreviousChapter(syncAudio: Boolean = true) {
         val state = _readerState.value
         val pb = playbackState.value
-        val wasPlaying = pb.isPlaying
+        val wasPlayingOrBuffering = pb.isPlaying || pb.isBuffering
         val playingBookId = pb.playingBookId
         val playingChapter = pb.playingChapter
-        val anchorToAudio = syncAudio && wasPlaying && playingBookId != null && playingChapter != null
+        val anchorToAudio = syncAudio && wasPlayingOrBuffering && playingBookId != null && playingChapter != null
         val baseBookId = if (anchorToAudio) playingBookId else state.currentBook?.id ?: return
         val baseChapter = if (anchorToAudio) playingChapter else state.currentChapter
         val baseBook = state.books.firstOrNull { it.id == baseBookId } ?: state.currentBook ?: return
@@ -277,18 +277,22 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         loadChapter(target.first, target.second, scrollToVerse = 1)
-        if (syncAudio && wasPlaying) {
-            player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional, autoPlay = true)
+        if (syncAudio) {
+            if (wasPlayingOrBuffering) {
+                player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional, autoPlay = true)
+            } else if (pb.playingBookId != null) {
+                player.stopAndReset()
+            }
         }
     }
 
     fun goToNextChapter(syncAudio: Boolean = true) {
         val state = _readerState.value
         val pb = playbackState.value
-        val wasPlaying = pb.isPlaying
+        val wasPlayingOrBuffering = pb.isPlaying || pb.isBuffering
         val playingBookId = pb.playingBookId
         val playingChapter = pb.playingChapter
-        val anchorToAudio = syncAudio && wasPlaying && playingBookId != null && playingChapter != null
+        val anchorToAudio = syncAudio && wasPlayingOrBuffering && playingBookId != null && playingChapter != null
         val baseBookId = if (anchorToAudio) playingBookId else state.currentBook?.id ?: return
         val baseChapter = if (anchorToAudio) playingChapter else state.currentChapter
         val baseBook = state.books.firstOrNull { it.id == baseBookId } ?: state.currentBook ?: return
@@ -300,8 +304,12 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         loadChapter(target.first, target.second, scrollToVerse = 1)
-        if (syncAudio && wasPlaying) {
-            player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional, autoPlay = true)
+        if (syncAudio) {
+            if (wasPlayingOrBuffering) {
+                player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional, autoPlay = true)
+            } else if (pb.playingBookId != null) {
+                player.stopAndReset()
+            }
         }
     }
 

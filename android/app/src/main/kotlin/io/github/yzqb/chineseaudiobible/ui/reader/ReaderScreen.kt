@@ -172,6 +172,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.yzqb.chineseaudiobible.audio.AudioLoadFailureReason
 import io.github.yzqb.chineseaudiobible.audio.PackStatus
 import io.github.yzqb.chineseaudiobible.data.model.AppSettings
 import io.github.yzqb.chineseaudiobible.data.model.Book
@@ -498,12 +499,25 @@ fun ReaderScreen(
     }
 
     LaunchedEffect(Unit) {
-        viewModel.missingAudioEvents.collect { testament ->
+        viewModel.missingAudioEvents.collect { errorEvent ->
+            val testament = errorEvent.testament
             val label = testament.label(isTc)
-            val msg = if (isTc) {
-                "無法載入${label}音訊，請檢查網路或切換線路"
-            } else {
-                "无法加载${label}音频，请检查网络或切换线路"
+            val msg = when (errorEvent.reason) {
+                AudioLoadFailureReason.NO_NETWORK -> if (isTc) {
+                    "目前無網路連線，無法載入${label}音訊"
+                } else {
+                    "当前无网络连接，无法加载${label}音频"
+                }
+                AudioLoadFailureReason.TIMEOUT -> if (isTc) {
+                    "${label}音訊載入逾時，請檢查網路或切換線路"
+                } else {
+                    "${label}音频加载超时，请检查网络或切换线路"
+                }
+                AudioLoadFailureReason.FAILED -> if (isTc) {
+                    "無法載入${label}音訊，請檢查網路或切換線路"
+                } else {
+                    "无法加载${label}音频，请检查网络或切换线路"
+                }
             }
             val action = if (isTc) "去設定" else "去设置"
             missingAudioSnackbarTestament = testament
@@ -1426,9 +1440,10 @@ private fun FloatingAudioPlayerDock(
     onOpenSpeed: () -> Unit,
     onOpenSleepTimer: () -> Unit
 ) {
-    val hasLoadedAudio = playback.playingBookId != null && playback.durationMs > 0L
-    val activePosMs = if (hasLoadedAudio) playback.positionMs else 0L
-    val activeDurMs = if (hasLoadedAudio) playback.durationMs else 0L
+    val hasChapterDuration = playback.playingBookId != null && playback.durationMs > 0L
+    val hasLoadedAudio = hasChapterDuration && !playback.isBuffering
+    val activePosMs = if (hasChapterDuration) playback.positionMs else 0L
+    val activeDurMs = if (hasChapterDuration) playback.durationMs else 0L
     val canScrub = hasLoadedAudio
     val haptic = LocalHapticFeedback.current
 
