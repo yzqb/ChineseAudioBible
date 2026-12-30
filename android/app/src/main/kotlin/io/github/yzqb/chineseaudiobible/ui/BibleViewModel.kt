@@ -84,6 +84,7 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
     val bookmarks: StateFlow<List<BookmarkItem>> = userDb.bookmarks
     val otPackStatus: StateFlow<PackStatus> = audioManager.otStatus
     val ntPackStatus: StateFlow<PackStatus> = audioManager.ntStatus
+    val streamCacheBytes: StateFlow<Long> = audioManager.streamCacheBytes
     val missingAudioEvents = player.missingAudioEvents
 
     private val _readerState = MutableStateFlow(ReaderUiState())
@@ -488,5 +489,9 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deletePack(testament: Testament) {
         audioManager.deletePack(testament)
+    }
+
+    fun clearStreamCache() {
+        audioManager.clearStreamCache()
     }
 }

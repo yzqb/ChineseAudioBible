@@ -77,7 +77,6 @@ import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Forward5
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -104,6 +103,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -498,7 +498,11 @@ fun ReaderScreen(
     LaunchedEffect(Unit) {
         viewModel.missingAudioEvents.collect { testament ->
             val label = testament.label(isTc)
-            val msg = if (isTc) "尚未下載${label}音訊包" else "尚未下载${label}音频包"
+            val msg = if (isTc) {
+                "無法線上載入${label}音訊，請檢查網路或下載離線包"
+            } else {
+                "无法在线加载${label}音频，请检查网络或下载离线包"
+            }
             val action = if (isTc) "去下載" else "去下载"
             missingAudioSnackbarTestament = testament
             val res = snackbarHostState.showSnackbar(
@@ -806,42 +810,6 @@ fun ReaderScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(bottom = 4.dp)
                             )
-                        }
-                        if (!readerState.hasCurrentChapterAudio && readerState.currentBook != null) {
-                            val testLabel = readerState.currentBook!!.testament.label(isTc)
-                            Surface(
-                                onClick = onOpenSettings,
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 12.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Download,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = if (isTc) {
-                                            "尚未下載${testLabel}音訊包 · 點擊前往下載"
-                                        } else {
-                                            "尚未下载${testLabel}音频包 · 点击前往下载"
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -1759,8 +1727,13 @@ private fun FloatingAudioPlayerDock(
                     Box(contentAlignment = Alignment.Center) {
                         val iconEffects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
                         val iconSpatial = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+                        val buttonVisualState = when {
+                            playback.isBuffering -> 2
+                            playback.isPlaying -> 1
+                            else -> 0
+                        }
                         AnimatedContent(
-                            targetState = playback.isPlaying,
+                            targetState = buttonVisualState,
                             transitionSpec = {
                                 (fadeIn(iconEffects) +
                                     scaleIn(
@@ -1774,20 +1747,23 @@ private fun FloatingAudioPlayerDock(
                                         ))
                             },
                             label = "play_pause_icon"
-                        ) { playing ->
-                            Icon(
-                                imageVector = if (playing) {
-                                    Icons.Rounded.Pause
-                                } else {
-                                    Icons.Rounded.PlayArrow
-                                },
-                                contentDescription = if (playing) {
-                                    if (isTraditional) "暫停" else "暂停"
-                                } else {
-                                    "播放"
-                                },
-                                modifier = Modifier.size(30.dp)
-                            )
+                        ) { stateCode ->
+                            when (stateCode) {
+                                2 -> LoadingIndicator(
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                1 -> Icon(
+                                    imageVector = Icons.Rounded.Pause,
+                                    contentDescription = if (isTraditional) "暫停" else "暂停",
+                                    modifier = Modifier.size(30.dp)
+                                )
+                                else -> Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "播放",
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
                         }
                     }
                 }

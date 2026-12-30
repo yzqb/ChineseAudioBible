@@ -40,6 +40,7 @@ data class PlaybackUiState(
     val playingBookId: Int? = null,
     val playingChapter: Int? = null,
     val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val activeVerse: Int? = null,
@@ -59,6 +60,7 @@ class BiblePlayerController(
     private var controller: MediaController? = null
     private var pollJob: Job? = null
     private var sleepJob: Job? = null
+    private var chapterLoadJob: Job? = null
     private var lastPersistTime = 0L
 
     private var cachedSpans: List<VerseTimeSpan> = emptyList()
@@ -143,16 +145,42 @@ class BiblePlayerController(
         isTraditional: Boolean,
         autoPlay: Boolean = true
     ) {
-        scope.launch {
-            val uri = audioPackManager.getChapterAudioUri(bookId, chapter)
+        chapterLoadJob?.cancel()
+        chapterLoadJob = scope.launch {
+            val settings = userPreferences.settingsFlow.first()
+            var uri = audioPackManager.getChapterAudioUri(bookId, chapter)
             if (uri == null) {
-                _missingAudioEvents.tryEmit(AudioPackConfig.testamentForBook(bookId))
-                return@launch
+                // Tier 3: online stream-into-cache (shows buffering indicator while fetching ~450 KB)
+                _state.update {
+                    it.copy(
+                        playingBookId = bookId,
+                        playingChapter = chapter,
+                        isBuffering = true,
+                        isPlaying = false
+                    )
+                }
+                val fetched = audioPackManager.resolveOrFetchChapterAudio(
+                    bookId = bookId,
+                    chapter = chapter,
+                    source = settings.audioSource
+                )
+                uri = fetched.getOrNull()
+                if (uri == null) {
+                    _state.update { it.copy(isBuffering = false) }
+                    _missingAudioEvents.tryEmit(AudioPackConfig.testamentForBook(bookId))
+                    return@launch
+                }
             }
+
             val mc = ensureConnected()
             val cur = _state.value
-            val sameChapter = cur.playingBookId == bookId && cur.playingChapter == chapter && mc.mediaItemCount > 0
+            val sameChapter = cur.playingBookId == bookId &&
+                cur.playingChapter == chapter &&
+                mc.mediaItemCount > 0 &&
+                !cur.isBuffering
             val targetMs = (seekMs ?: 0L).coerceAtLeast(0L)
+
+            audioPackManager.setActivePlayingChapter(bookId, chapter)
 
             if (!sameChapter) {
                 loadChapterMetadata(bookId, chapter)
@@ -191,7 +219,8 @@ class BiblePlayerController(
                         positionMs = targetMs,
                         durationMs = chInfo?.durationMs ?: 0L,
                         activeVerse = active,
-                        isPlaying = autoPlay
+                        isPlaying = autoPlay,
+                        isBuffering = false
                     )
                 }
             } else if (seekMs != null) {
@@ -205,15 +234,25 @@ class BiblePlayerController(
                 _state.update {
                     it.copy(
                         positionMs = targetMs,
-                        activeVerse = active
+                        activeVerse = active,
+                        isBuffering = false
                     )
                 }
+            } else {
+                _state.update { it.copy(isBuffering = false) }
             }
 
             if (autoPlay) {
                 mc.play()
             }
             persistCurrentPosition()
+
+            // Silently pre-cache next chapter when playing online without offline pack
+            if (!audioPackManager.hasOfflinePackForChapter(bookId, chapter)) {
+                findNextChapter(bookId, chapter)?.let { (nextBook, nextCh) ->
+                    audioPackManager.prefetchChapterAsync(nextBook, nextCh, settings.audioSource)
+                }
+            }
         }
     }
 
@@ -344,10 +383,8 @@ class BiblePlayerController(
             val ch = cur.playingChapter ?: return@launch
             val next = findNextChapter(bid, ch) ?: return@launch
             val (nextBook, nextCh) = next
-            if (audioPackManager.hasChapterAudio(nextBook, nextCh)) {
-                _chapterChangedEvents.tryEmit(nextBook to nextCh)
-                playChapterOrSeek(nextBook, nextCh, 0L, settings.isTraditional)
-            }
+            _chapterChangedEvents.tryEmit(nextBook to nextCh)
+            playChapterOrSeek(nextBook, nextCh, 0L, settings.isTraditional)
         }
     }
 

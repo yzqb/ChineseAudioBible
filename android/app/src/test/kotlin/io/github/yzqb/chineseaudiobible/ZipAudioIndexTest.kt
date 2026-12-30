@@ -21,15 +21,15 @@ class ZipAudioIndexTest {
 
             ZipOutputStream(tmpZip.outputStream()).use { zos ->
                 zos.setMethod(ZipOutputStream.STORED)
-                writeStoredEntry(zos, "01_001.mp3", payload1)
-                writeStoredEntry(zos, "19_023.mp3", payload2)
+                writeStoredEntry(zos, "01_001.opus", payload1)
+                writeStoredEntry(zos, "19_023.opus", payload2)
             }
 
             val index = ZipAudioIndex.indexStoredZip(tmpZip)
             assertEquals(2, index.size)
 
-            val e1 = index["01_001.mp3"]
-            val e2 = index["19_023.mp3"]
+            val e1 = index["01_001.opus"]
+            val e2 = index["19_023.opus"]
             assertNotNull(e1)
             assertNotNull(e2)
             assertEquals(payload1.size.toLong(), e1!!.length)

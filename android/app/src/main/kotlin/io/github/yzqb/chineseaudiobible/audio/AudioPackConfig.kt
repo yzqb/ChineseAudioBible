@@ -16,7 +16,8 @@ data class AudioPackSpec(
 
 object AudioPackConfig {
     const val REPO_URL = "https://github.com/yzqb/ChineseAudioBible"
-    const val GITHUB_RELEASE_BASE = "$REPO_URL/releases/download/audio-v1"
+    const val GITHUB_RELEASE_BASE = "$REPO_URL/releases/download/audio-v2"
+    const val GITHUB_RAW_AUDIO_BASE = "https://raw.githubusercontent.com/yzqb/ChineseAudioBible/main/audio"
     private val GH_PROXY_PREFIXES = listOf(
         "https://gh-proxy.com/",
         "https://ghproxy.net/"
@@ -24,19 +25,19 @@ object AudioPackConfig {
 
     val OT = AudioPackSpec(
         testament = Testament.OT,
-        fileName = "audio-ot.zip",
+        fileName = "audio-ot-opus.zip",
         fileCount = 929,
-        sizeBytes = 921_719_000L,
-        sha256 = "78603dc1c0b17b888e640acf2fd670ff8314839348bbe7fc3fed2aaf8253f16b",
+        sizeBytes = 441_504_194L,
+        sha256 = "a817dfa4b522fe72a4ad2023e52ac193ff8fcd2b5fab1c25fbf909902e9a7609",
         bookIdRange = 1..39
     )
 
     val NT = AudioPackSpec(
         testament = Testament.NT,
-        fileName = "audio-nt.zip",
+        fileName = "audio-nt-opus.zip",
         fileCount = 260,
-        sizeBytes = 284_605_911L,
-        sha256 = "ec13ea567da1dcfc139ed1552fc90b5a67965103094e4ec1feb578674fae785e",
+        sizeBytes = 136_748_089L,
+        sha256 = "5cb8df41f3c893baba05dec02189ec52866da0bbd4901aa0660fd8eaa204909b",
         bookIdRange = 40..66
     )
 
@@ -49,6 +50,14 @@ object AudioPackConfig {
 
     fun candidateUrls(spec: AudioPackSpec, source: AudioDownloadSource): List<String> {
         val rawUrl = "$GITHUB_RELEASE_BASE/${spec.fileName}"
+        return when (source) {
+            AudioDownloadSource.GITHUB -> listOf(rawUrl)
+            AudioDownloadSource.GH_PROXY -> GH_PROXY_PREFIXES.map { "$it$rawUrl" }
+        }
+    }
+
+    fun candidateChapterUrls(canonicalFileName: String, source: AudioDownloadSource): List<String> {
+        val rawUrl = "$GITHUB_RAW_AUDIO_BASE/$canonicalFileName"
         return when (source) {
             AudioDownloadSource.GITHUB -> listOf(rawUrl)
             AudioDownloadSource.GH_PROXY -> GH_PROXY_PREFIXES.map { "$it$rawUrl" }

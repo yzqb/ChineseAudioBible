@@ -119,6 +119,7 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val otStatus by viewModel.otPackStatus.collectAsStateWithLifecycle()
     val ntStatus by viewModel.ntPackStatus.collectAsStateWithLifecycle()
+    val streamCacheBytes by viewModel.streamCacheBytes.collectAsStateWithLifecycle()
     val isTc = settings.isTraditional
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -221,6 +222,57 @@ fun SettingsScreen(
                     onPause = { viewModel.pausePackDownload(Testament.NT) },
                     onDelete = { pendingDeletePack = AudioPackConfig.NT }
                 )
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isTc) "線上試聽快取" else "在线试听缓存",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                val cacheMb = streamCacheBytes / (1024.0 * 1024.0)
+                                Text(
+                                    text = if (streamCacheBytes > 0L) {
+                                        if (isTc) "已使用 %.1f MB（上限 100 MB）".format(cacheMb)
+                                        else "已使用 %.1f MB（上限 100 MB）".format(cacheMb)
+                                    } else {
+                                        if (isTc) "暫無快取 · 支援線上即點即播" else "暂无缓存 · 支持在线即点即播"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.clearStreamCache()
+                                },
+                                enabled = streamCacheBytes > 0L
+                            ) {
+                                Text(if (isTc) "清除" else "清除")
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (isTc) {
+                                "離線包下載完成後會自動改用離線播放，並自動清理重複快取。"
+                            } else {
+                                "离线包下载完成后会自动改用离线播放，并自动清理重复缓存。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
                 Surface(
                     shape = MaterialTheme.shapes.large,

@@ -1,0 +1,22 @@
+{
+  "bitrate": "16k",
+  "total_files": 1189,
+  "total_opus_bytes": 578135717,
+  "max_duration_drift_ms": 6.63,
+  "max_drift_chapter": "01_014",
+  "ot": {
+    "file_name": "audio-ot-opus.zip",
+    "file_count": 929,
+    "size_bytes": 441504194,
+    "size_mb": 421.05,
+    "sha256": "a817dfa4b522fe72a4ad2023e52ac193ff8fcd2b5fab1c25fbf909902e9a7609"
+  },
+  "nt": {
+    "file_name": "audio-nt-opus.zip",
+    "file_count": 260,
+    "size_bytes": 136748089,
+    "size_mb": 130.41,
+    "sha256": "5cb8df41f3c893baba05dec02189ec52866da0bbd4901aa0660fd8eaa204909b"
+  },
+  "elapsed_sec": 345.3
+}

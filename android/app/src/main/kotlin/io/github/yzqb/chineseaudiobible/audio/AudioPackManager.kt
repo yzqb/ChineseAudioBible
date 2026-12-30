@@ -6,6 +6,7 @@ import android.os.StatFs
 import io.github.yzqb.chineseaudiobible.data.model.AudioDownloadSource
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -56,9 +58,14 @@ class AudioPackManager(private val context: Context) {
         .build()
 
     private val audioDir: File = File(context.filesDir, "audio").apply { mkdirs() }
+    private val streamCacheDir: File = File(context.cacheDir, "audio_stream_cache").apply { mkdirs() }
     private val activeJobs = ConcurrentHashMap<Testament, Job>()
     private val activeCalls = ConcurrentHashMap<Testament, Call>()
     private val zipEntries = ConcurrentHashMap<String, ZipAudioEntry>()
+    private val inFlightChapterFetches = ConcurrentHashMap<String, CompletableDeferred<Result<Uri>>>()
+
+    @Volatile
+    private var activePlayingFileName: String? = null
 
     private val _otStatus = MutableStateFlow<PackStatus>(PackStatus.NotInstalled())
     val otStatus: StateFlow<PackStatus> = _otStatus.asStateFlow()
@@ -66,25 +73,243 @@ class AudioPackManager(private val context: Context) {
     private val _ntStatus = MutableStateFlow<PackStatus>(PackStatus.NotInstalled())
     val ntStatus: StateFlow<PackStatus> = _ntStatus.asStateFlow()
 
+    private val _streamCacheBytes = MutableStateFlow(0L)
+    val streamCacheBytes: StateFlow<Long> = _streamCacheBytes.asStateFlow()
+
+    companion object {
+        const val MAX_STREAM_CACHE_BYTES = 100L * 1024 * 1024 // 100 MB LRU cap (~200+ chapters)
+    }
+
     init {
+        cleanupLegacyMp3Files()
         rebuildIndexAndRefresh()
+        refreshStreamCacheSize()
     }
 
     /**
-     * Returns a playable Uri for Media3:
-     * - `zipaudio://pack/<XX_YYY.mp3>` when served directly from zero-extraction ZIP_STORED pack
-     * - `file://...` when present as a legacy extracted MP3 file
+     * Tier 1 + Tier 2 local lookup (always prefers offline pack over online stream cache):
+     * 1. `zipaudio://pack/<XX_YYY.opus>` from verified offline ZIP_STORED pack
+     * 2. `file://...` from local LRU online stream cache
      */
     fun getChapterAudioUri(bookId: Int, chapter: Int): Uri? {
         val name = AudioFileMapper.formatAudioFileName(bookId, chapter)
         if (zipEntries.containsKey(name)) {
             return Uri.parse("zipaudio://pack/$name")
         }
-        val loose = File(audioDir, name)
-        if (loose.exists() && loose.length() > 1024L) {
-            return Uri.fromFile(loose)
+        val cached = File(streamCacheDir, name)
+        if (cached.exists() && cached.length() > 1024L) {
+            cached.setLastModified(System.currentTimeMillis())
+            return Uri.fromFile(cached)
         }
         return null
+    }
+
+    fun hasOfflinePackForChapter(bookId: Int, chapter: Int): Boolean {
+        val name = AudioFileMapper.formatAudioFileName(bookId, chapter)
+        return zipEntries.containsKey(name)
+    }
+
+    /**
+     * Notifies the manager which chapter is currently open in ExoPlayer so cleanup
+     * never deletes an active file handle, and sweeps any deferred duplicate cache
+     * once playback moves away from a newly-installed offline testament.
+     */
+    fun setActivePlayingChapter(bookId: Int?, chapter: Int?) {
+        val previous = activePlayingFileName
+        val current = if (bookId != null && chapter != null) {
+            AudioFileMapper.formatAudioFileName(bookId, chapter)
+        } else {
+            null
+        }
+        activePlayingFileName = current
+        if (previous != null && previous != current && zipEntries.containsKey(previous)) {
+            scope.launch {
+                val leftover = File(streamCacheDir, previous)
+                if (leftover.exists()) {
+                    leftover.delete()
+                    refreshStreamCacheSize()
+                }
+            }
+        }
+    }
+
+    /**
+     * 3-tier resolution: Offline pack -> Local LRU stream cache -> Online fetch into cache.
+     * Concurrent calls for the same chapter share a single network request.
+     */
+    suspend fun resolveOrFetchChapterAudio(
+        bookId: Int,
+        chapter: Int,
+        source: AudioDownloadSource
+    ): Result<Uri> {
+        getChapterAudioUri(bookId, chapter)?.let { return Result.success(it) }
+
+        val name = AudioFileMapper.formatAudioFileName(bookId, chapter)
+        val newDeferred = CompletableDeferred<Result<Uri>>()
+        val existing = inFlightChapterFetches.putIfAbsent(name, newDeferred)
+        if (existing != null) {
+            return existing.await()
+        }
+
+        val result = try {
+            withContext(Dispatchers.IO) {
+                fetchChapterIntoCache(name, source)
+            }
+        } finally {
+            inFlightChapterFetches.remove(name, newDeferred)
+        }
+        newDeferred.complete(result)
+        return result
+    }
+
+    fun prefetchChapterAsync(bookId: Int, chapter: Int, source: AudioDownloadSource) {
+        if (getChapterAudioUri(bookId, chapter) != null) return
+        scope.launch {
+            runCatching { resolveOrFetchChapterAudio(bookId, chapter, source) }
+        }
+    }
+
+    private fun fetchChapterIntoCache(canonicalName: String, source: AudioDownloadSource): Result<Uri> {
+        if (zipEntries.containsKey(canonicalName)) {
+            return Result.success(Uri.parse("zipaudio://pack/$canonicalName"))
+        }
+        val dest = File(streamCacheDir, canonicalName)
+        if (dest.exists() && dest.length() > 1024L) {
+            dest.setLastModified(System.currentTimeMillis())
+            return Result.success(Uri.fromFile(dest))
+        }
+
+        val urls = AudioPackConfig.candidateChapterUrls(canonicalName, source)
+        val part = File(streamCacheDir, "$canonicalName.part")
+        var lastError: Throwable? = null
+
+        for (url in urls) {
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "ChineseAudioBible-Android/1.0")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        lastError = IllegalStateException("HTTP ${resp.code}")
+                        return@use
+                    }
+                    val body = resp.body ?: run {
+                        lastError = IllegalStateException("Empty response body")
+                        return@use
+                    }
+                    FileOutputStream(part).use { fos ->
+                        val buf = ByteArray(32 * 1024)
+                        val input = body.byteStream()
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n == -1) break
+                            fos.write(buf, 0, n)
+                        }
+                        fos.flush()
+                    }
+                }
+                if (part.exists() && part.length() > 1024L && hasValidOggHeader(part)) {
+                    if (dest.exists()) dest.delete()
+                    if (!part.renameTo(dest)) {
+                        part.copyTo(dest, overwrite = true)
+                        part.delete()
+                    }
+                    dest.setLastModified(System.currentTimeMillis())
+                    evictStreamCacheIfNeeded()
+                    refreshStreamCacheSize()
+                    // Re-check offline pack in case pack finished while fetching
+                    if (zipEntries.containsKey(canonicalName)) {
+                        if (activePlayingFileName != canonicalName) {
+                            dest.delete()
+                            refreshStreamCacheSize()
+                        }
+                        return Result.success(Uri.parse("zipaudio://pack/$canonicalName"))
+                    }
+                    return Result.success(Uri.fromFile(dest))
+                } else {
+                    part.delete()
+                    lastError = IllegalStateException("Invalid audio payload")
+                }
+            } catch (ce: CancellationException) {
+                part.delete()
+                throw ce
+            } catch (e: Exception) {
+                part.delete()
+                lastError = e
+            }
+        }
+        return Result.failure(lastError ?: IllegalStateException("Failed to fetch chapter audio"))
+    }
+
+    private fun hasValidOggHeader(file: File): Boolean {
+        val header = ByteArray(4)
+        file.inputStream().use { input ->
+            if (input.read(header) < 4) return false
+        }
+        return header[0] == 'O'.code.toByte() &&
+            header[1] == 'g'.code.toByte() &&
+            header[2] == 'g'.code.toByte() &&
+            header[3] == 'S'.code.toByte()
+    }
+
+    private fun evictStreamCacheIfNeeded() {
+        val files = streamCacheDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".opus", ignoreCase = true) }
+            ?: return
+        var total = files.sumOf { it.length() }
+        if (total <= MAX_STREAM_CACHE_BYTES) return
+
+        val sortedOldest = files.sortedBy { it.lastModified() }
+        for (f in sortedOldest) {
+            if (total <= MAX_STREAM_CACHE_BYTES) break
+            if (f.name == activePlayingFileName) continue
+            val len = f.length()
+            if (f.delete()) {
+                total -= len
+            }
+        }
+    }
+
+    fun clearStreamCache() {
+        scope.launch {
+            streamCacheDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name != activePlayingFileName) {
+                    f.delete()
+                }
+            }
+            refreshStreamCacheSize()
+        }
+    }
+
+    private fun deleteStreamCacheForTestament(spec: AudioPackSpec) {
+        streamCacheDir.listFiles()?.forEach { f ->
+            if (!f.isFile) return@forEach
+            if (f.name == activePlayingFileName) return@forEach
+            val baseName = f.name.removeSuffix(".part")
+            val bid = AudioFileMapper.parseBookIdFromCanonical(baseName)
+            if (bid != null && bid in spec.bookIdRange) {
+                f.delete()
+            }
+        }
+        refreshStreamCacheSize()
+    }
+
+    private fun refreshStreamCacheSize() {
+        val bytes = streamCacheDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".opus", ignoreCase = true) }
+            ?.sumOf { it.length() }
+            ?: 0L
+        _streamCacheBytes.value = bytes
+    }
+
+    private fun cleanupLegacyMp3Files() {
+        val legacyNames = setOf("audio-ot.zip", "audio-nt.zip", "audio-ot.zip.part", "audio-nt.zip.part")
+        audioDir.listFiles()?.forEach { f ->
+            if (f.isFile && (f.name in legacyNames || f.name.endsWith(".mp3", ignoreCase = true))) {
+                f.delete()
+            }
+        }
     }
 
     fun resolveZipEntry(canonicalName: String): ZipAudioEntry? = zipEntries[canonicalName]
@@ -117,16 +342,7 @@ class AudioPackManager(private val context: Context) {
             val bid = AudioFileMapper.parseBookIdFromCanonical(key) ?: continue
             if (bid in spec.bookIdRange) zipCount++
         }
-        if (zipCount >= spec.fileCount) return zipCount
-
-        var looseCount = 0
-        val files = audioDir.listFiles() ?: emptyArray()
-        for (f in files) {
-            if (!f.isFile || !f.name.endsWith(".mp3", ignoreCase = true) || f.length() <= 1024L) continue
-            val bid = AudioFileMapper.parseBookIdFromCanonical(f.name) ?: continue
-            if (bid in spec.bookIdRange) looseCount++
-        }
-        return maxOf(zipCount, looseCount)
+        return zipCount
     }
 
     private fun updateIdleState(testament: Testament, installedCount: Int) {
@@ -295,8 +511,9 @@ class AudioPackManager(private val context: Context) {
                 val indexed = ZipAudioIndex.indexStoredZip(destZip)
                 zipEntries.putAll(indexed)
 
-                // Clean up any legacy loose MP3s for this testament so disk isn't doubled
-                deleteLegacyLooseMp3s(spec)
+                // Immediately switch this testament to offline pack & free duplicate online cache
+                deleteStreamCacheForTestament(spec)
+                cleanupLegacyMp3Files()
 
                 activeJobs.remove(testament)
                 activeCalls.remove(testament)
@@ -349,19 +566,8 @@ class AudioPackManager(private val context: Context) {
         scope.launch {
             partFileFor(spec).delete()
             zipFileFor(spec).delete()
-            deleteLegacyLooseMp3s(spec)
+            cleanupLegacyMp3Files()
             rebuildIndexAndRefresh()
-        }
-    }
-
-    private fun deleteLegacyLooseMp3s(spec: AudioPackSpec) {
-        audioDir.listFiles()?.forEach { f ->
-            if (f.isFile && f.name.endsWith(".mp3", ignoreCase = true)) {
-                val bid = AudioFileMapper.parseBookIdFromCanonical(f.name)
-                if (bid != null && bid in spec.bookIdRange) {
-                    f.delete()
-                }
-            }
         }
     }
 
