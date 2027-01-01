@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Official semantic Material 3 dynamic color tokens for Android 14+ (API 34+) -->
+    <color name="ic_launcher_background">@android:color/system_primary_container_light</color>
+    <color name="ic_launcher_foreground_primary">@android:color/system_primary_light</color>
+    <color name="ic_launcher_foreground_accent">@android:color/system_tertiary_light</color>
+</resources>

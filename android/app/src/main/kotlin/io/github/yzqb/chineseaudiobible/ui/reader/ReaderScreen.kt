@@ -159,6 +159,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -212,6 +213,9 @@ import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+// Unified Material 3 vertical clearance between floating media dock and reading content / floating pills
+private val DockTopClearance = 12.dp
+
 @OptIn(
     ExperimentalMaterial3Api::class,
     ExperimentalMaterial3ExpressiveApi::class,
@@ -247,6 +251,19 @@ fun ReaderScreen(
     var selectedFootnotesVerse by remember { mutableStateOf<Verse?>(null) }
     var missingAudioSnackbarTestament by remember { mutableStateOf<Testament?>(null) }
     var playerDockHeightPx by remember { mutableIntStateOf(0) }
+    var readerBoxBottomY by remember { mutableFloatStateOf(0f) }
+    var dockSlotBottomY by remember { mutableFloatStateOf(0f) }
+
+    val dockBottomInsetPx = if (readerBoxBottomY > 0f && dockSlotBottomY > 0f) {
+        (readerBoxBottomY - dockSlotBottomY).roundToInt().coerceAtLeast(0)
+    } else {
+        0
+    }
+    val dockOccludedPx = if (playerDockHeightPx > 0) {
+        playerDockHeightPx + dockBottomInsetPx
+    } else {
+        0
+    }
 
     val prevChapterTarget = remember(
         readerState.books,
@@ -488,14 +505,14 @@ fun ReaderScreen(
         }
     }
 
-    val isActiveVerseVisible by remember(listState, activeVerseTargetIndex, isPlayerDockVisible, playerDockHeightPx) {
+    val isActiveVerseVisible by remember(listState, activeVerseTargetIndex, isPlayerDockVisible, dockOccludedPx) {
         derivedStateOf {
             val target = activeVerseTargetIndex ?: return@derivedStateOf true
             val layoutInfo = listState.layoutInfo
             val item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
                 ?: return@derivedStateOf false
             val minVisiblePx = with(density) { 120.dp.toPx() }.toInt()
-            val dockPx = if (isPlayerDockVisible) playerDockHeightPx else 0
+            val dockPx = if (isPlayerDockVisible) dockOccludedPx else 0
             val safeBottom = (layoutInfo.viewportEndOffset - dockPx).coerceAtLeast(minVisiblePx)
             val itemTop = item.offset
             val itemBottom = item.offset + item.size
@@ -584,27 +601,38 @@ fun ReaderScreen(
             }
     }
 
-    // Auto-scroll smoothly to active verse while playing, accounting for floating player dock occlusion
+    // Auto-scroll smoothly to active verse while playing, using real measured dock top edge
     LaunchedEffect(
         activeVerseTargetIndex,
         isPlayingCurrentChapter,
         playback.isPlaying,
         settings.autoScrollToActiveVerse,
-        playerDockHeightPx
+        isPlayerDockVisible,
+        dockOccludedPx
     ) {
         if (!settings.autoScrollToActiveVerse || !isPlayingCurrentChapter || !playback.isPlaying) return@LaunchedEffect
         if (autoScrollPausedByDrag || isDragged) return@LaunchedEffect
         val target = activeVerseTargetIndex ?: return@LaunchedEffect
         val layoutInfo = listState.layoutInfo
         val minVisiblePx = with(density) { 120.dp.toPx() }.toInt()
-        val dockPx = if (isPlayerDockVisible) playerDockHeightPx else 0
+        val dockPx = if (isPlayerDockVisible) dockOccludedPx else 0
         val safeBottom = (layoutInfo.viewportEndOffset - dockPx).coerceAtLeast(minVisiblePx)
         val topMarginPx = with(density) { 24.dp.toPx() }.toInt()
-        val bottomMarginPx = with(density) { 16.dp.toPx() }.toInt()
+        val bottomMarginPx = with(density) { DockTopClearance.toPx() }.toInt()
         val item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
-        val comfortablyVisible = item != null &&
-            item.offset >= layoutInfo.viewportStartOffset + topMarginPx &&
-            (item.offset + item.size) <= safeBottom - bottomMarginPx
+        val availableHeight = (safeBottom - bottomMarginPx) - (layoutInfo.viewportStartOffset + topMarginPx)
+        val comfortablyVisible = when {
+            item == null -> false
+            item.size > availableHeight -> {
+                val maxTopOffset = layoutInfo.viewportStartOffset + topMarginPx +
+                    with(density) { 48.dp.toPx() }.toInt()
+                item.offset in layoutInfo.viewportStartOffset..maxTopOffset
+            }
+            else -> {
+                item.offset >= layoutInfo.viewportStartOffset + topMarginPx &&
+                    (item.offset + item.size) <= safeBottom - bottomMarginPx
+            }
+        }
         if (!comfortablyVisible) {
             val desiredTopOffset = (safeBottom * 0.20f).toInt()
             listState.animateScrollToItem(index = target, scrollOffset = -desiredTopOffset)
@@ -694,6 +722,9 @@ fun ReaderScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
+                .onGloballyPositioned { coords ->
+                    readerBoxBottomY = coords.boundsInRoot().bottom
+                }
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 val latestOrigin = readerState.jumpBackStack.lastOrNull()
@@ -806,6 +837,11 @@ fun ReaderScreen(
                             }
                         }
                 ) {
+                val listBottomPadding = if (dockOccludedPx > 0) {
+                    with(density) { dockOccludedPx.toDp() } + DockTopClearance
+                } else {
+                    176.dp + innerPadding.calculateBottomPadding()
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -820,7 +856,7 @@ fun ReaderScreen(
                         start = 0.dp,
                         end = 0.dp,
                         top = 8.dp,
-                        bottom = 176.dp + innerPadding.calculateBottomPadding()
+                        bottom = listBottomPadding
                     )
                 ) {
                 item(key = "chapter_header") {
@@ -945,13 +981,22 @@ fun ReaderScreen(
                     )
                 }
 
-                // Material 3 Expressive floating pull-to-next-chapter pill (anchored at 12dp above player dock)
+                // Material 3 Expressive floating pull-to-next-chapter pill (aligned via measured dock top + DockTopClearance)
                 if (pullOffsetPx < -1f && nextChapterTarget != null) {
                     val absPull = -pullOffsetPx
                     val gapHeightDp = with(density) { absPull.toDp() }
                     val progress = (absPull / triggerVisualPx).coerceIn(0f, 1f)
-                    val dockClearanceDp = with(density) {
-                        if (isPlayerDockVisible) playerDockHeightPx.toDp() + 10.dp + 12.dp else 16.dp
+                    val pullBottomModifier = if (isPlayerDockVisible && dockOccludedPx > 0) {
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = with(density) { dockOccludedPx.toDp() } + DockTopClearance)
+                            .fillMaxWidth()
+                    } else {
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 16.dp)
+                            .fillMaxWidth()
                     }
                     ExpressivePullChapterIndicator(
                         target = nextChapterTarget,
@@ -960,11 +1005,7 @@ fun ReaderScreen(
                         isReady = absPull >= triggerVisualPx,
                         isTraditional = isTc,
                         gapHeightDp = gapHeightDp,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(bottom = dockClearanceDp)
-                            .fillMaxWidth()
+                        modifier = pullBottomModifier
                     )
                 }
                 }
@@ -983,6 +1024,11 @@ fun ReaderScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .onGloballyPositioned { coords ->
+                        if (coords.size.height > 0) {
+                            dockSlotBottomY = coords.boundsInRoot().bottom
+                        }
+                    }
             ) {
                 val isPullingNextChapter = pullOffsetPx < -1f && nextChapterTarget != null
                 FloatingAudioPlayerDock(
@@ -1001,7 +1047,7 @@ fun ReaderScreen(
                             val target = activeVerseTargetIndex ?: return@FloatingAudioPlayerDock
                             val layoutInfo = listState.layoutInfo
                             val minVisiblePx = with(density) { 120.dp.toPx() }.toInt()
-                            val dockPx = if (isPlayerDockVisible) playerDockHeightPx else 0
+                            val dockPx = if (isPlayerDockVisible) dockOccludedPx else 0
                             val safeBottom = (layoutInfo.viewportEndOffset - dockPx).coerceAtLeast(minVisiblePx)
                             val desiredTopOffset = (safeBottom * 0.20f).toInt()
                             scope.launch {
@@ -1535,7 +1581,12 @@ private fun FloatingAudioPlayerDock(
                 CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
+                        modifier = Modifier.padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 8.dp,
+                            bottom = DockTopClearance
+                        )
                     ) {
                         if (scrubbingMode) {
                             Surface(
