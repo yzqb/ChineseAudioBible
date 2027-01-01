@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Fallback Material 3 dark warm palette for Android 8.0–11 (API 26–30) -->
-    <color name="ic_launcher_background">#544024</color>
+    <!-- Dark mode launcher icon: warm M3 dark surface with luminous parchment-brown brand colors -->
+    <color name="ic_launcher_background">#1C1915</color>
     <color name="ic_launcher_foreground_primary">#DDC19B</color>
     <color name="ic_launcher_foreground_accent">#F2B89B</color>
 </resources>

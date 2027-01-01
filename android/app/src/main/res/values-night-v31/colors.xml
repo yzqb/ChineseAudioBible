@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Material You dark dynamic color palette for Android 12–13 (API 31–33) -->
-    <color name="ic_launcher_background">@android:color/system_accent1_700</color>
-    <color name="ic_launcher_foreground_primary">@android:color/system_accent1_200</color>
-    <color name="ic_launcher_foreground_accent">@android:color/system_accent3_200</color>
-</resources>
