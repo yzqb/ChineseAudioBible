@@ -9,7 +9,7 @@ import time
 import zipfile
 from pathlib import Path
 
-ROOT = Path(r"C:\Users\zyy\.gemini\antigravity\scratch\chinese-audio-bible")
+ROOT = Path(__file__).resolve().parent.parent
 PIPELINE_OUT = ROOT / "data-pipeline" / "output"
 OT_MP3_ZIP = PIPELINE_OUT / "audio-ot.zip"
 NT_MP3_ZIP = PIPELINE_OUT / "audio-nt.zip"
