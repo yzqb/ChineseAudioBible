@@ -1,5 +1,6 @@
 package io.github.yzqb.chineseaudiobible.ui.reader
 
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -8,6 +9,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
 enum class RichSegmentType {
@@ -101,7 +103,7 @@ object RichScriptureParser {
                                 color = footnoteColor,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                baselineShift = BaselineShift.Superscript
+                                baselineShift = BaselineShift(0.28f)
                             )
                         ) {
                             append("[${seg.text}]")
@@ -110,5 +112,47 @@ object RichScriptureParser {
                 }
             }
         }
+    }
+
+    const val INLINE_BOOKMARK_ID = "verse_bookmark"
+
+    fun inlineVerseNumberSize(bodyFontSizeSp: Float): TextUnit =
+        (bodyFontSizeSp * 0.64f).coerceIn(10f, 17f).sp
+
+    /**
+     * Prepends a proportional editorial superscript verse number (and optional inline bookmark
+     * placeholder) to the verse body. Returns the combined AnnotatedString together with the
+     * character count of the non-justified prefix so CJK justification keeps digits crisp.
+     */
+    fun buildVerseWithInlineNumber(
+        verseLabel: String,
+        body: AnnotatedString,
+        bodyFontSizeSp: Float,
+        verseNumColor: Color,
+        isEmphasized: Boolean,
+        hasBookmarkPrefix: Boolean = false
+    ): Pair<AnnotatedString, Int> {
+        val numSize = inlineVerseNumberSize(bodyFontSizeSp)
+        val prefixText = "$verseLabel "
+        var prefixLen = 0
+        val combined = buildAnnotatedString {
+            if (hasBookmarkPrefix) {
+                appendInlineContent(INLINE_BOOKMARK_ID, "\uFFFD")
+            }
+            withStyle(
+                SpanStyle(
+                    color = verseNumColor,
+                    fontSize = numSize,
+                    fontWeight = if (isEmphasized) FontWeight.Bold else FontWeight.SemiBold,
+                    baselineShift = BaselineShift(0.28f),
+                    fontFeatureSettings = "tnum"
+                )
+            ) {
+                append(prefixText)
+            }
+            prefixLen = length
+            append(body)
+        }
+        return combined to prefixLen
     }
 }

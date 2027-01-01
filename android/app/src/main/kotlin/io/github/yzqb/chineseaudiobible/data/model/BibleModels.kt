@@ -70,9 +70,9 @@ enum class PageMarginSize(
     val endDp: Int,
     val highlightHorizontalDp: Int
 ) {
-    NARROW(28, 16, 4),
-    MEDIUM(34, 22, 8),
-    WIDE(46, 34, 16);
+    NARROW(16, 16, 4),
+    MEDIUM(24, 24, 8),
+    WIDE(36, 36, 16);
 
     fun label(isTraditional: Boolean): String = when (this) {
         NARROW -> "窄"
@@ -194,6 +194,7 @@ data class AppSettings(
     val seekIncrementSeconds: Int = 10,
     val autoContinueNextChapter: Boolean = true,
     val autoScrollToActiveVerse: Boolean = true,
+    val keepScreenOnWhilePlaying: Boolean = true,
     val lastBookId: Int = 1,
     val lastChapter: Int = 1,
     val lastVerse: Int = 1,

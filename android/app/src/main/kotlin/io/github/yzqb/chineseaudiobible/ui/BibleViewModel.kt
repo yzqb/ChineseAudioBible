@@ -125,7 +125,9 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                 chapter = initialSettings.lastChapter,
                 scrollToVerse = initialSettings.lastVerse.takeIf { it > 1 },
                 highlightVerse = null,
-                persistLocation = false
+                persistLocation = false,
+                initialPositionMs = initialSettings.lastPositionMs,
+                initialPlaybackSpeed = initialSettings.playbackSpeed
             )
             userDb.refreshBookmarks()
         }
@@ -162,7 +164,9 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         chapter: Int,
         scrollToVerse: Int? = null,
         highlightVerse: Int? = null,
-        persistLocation: Boolean = true
+        persistLocation: Boolean = true,
+        initialPositionMs: Long = 0L,
+        initialPlaybackSpeed: Float? = null
     ) {
         viewModelScope.launch {
             val books = _readerState.value.books.ifEmpty { bibleDb.getAllBooks() }
@@ -185,6 +189,14 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
                     hasCurrentChapterAudio = hasAudio
                 )
             }
+
+            player.hydrateChapterPreview(
+                bookId = book.id,
+                chapter = safeChapter,
+                durationMs = info?.durationMs ?: 0L,
+                savedPositionMs = initialPositionMs,
+                playbackSpeed = initialPlaybackSpeed
+            )
 
             if (persistLocation) {
                 prefs.saveReadingLocation(book.id, safeChapter, scrollToVerse ?: 1)
@@ -276,13 +288,12 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             return
         }
+        if (syncAudio && !wasPlayingOrBuffering && pb.playingBookId != null) {
+            player.stopAndReset()
+        }
         loadChapter(target.first, target.second, scrollToVerse = 1)
-        if (syncAudio) {
-            if (wasPlayingOrBuffering) {
-                player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional, autoPlay = true)
-            } else if (pb.playingBookId != null) {
-                player.stopAndReset()
-            }
+        if (syncAudio && wasPlayingOrBuffering) {
+            player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional, autoPlay = true)
         }
     }
 
@@ -303,13 +314,12 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             return
         }
+        if (syncAudio && !wasPlayingOrBuffering && pb.playingBookId != null) {
+            player.stopAndReset()
+        }
         loadChapter(target.first, target.second, scrollToVerse = 1)
-        if (syncAudio) {
-            if (wasPlayingOrBuffering) {
-                player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional, autoPlay = true)
-            } else if (pb.playingBookId != null) {
-                player.stopAndReset()
-            }
+        if (syncAudio && wasPlayingOrBuffering) {
+            player.playChapterOrSeek(target.first, target.second, 0L, settings.value.isTraditional, autoPlay = true)
         }
     }
 
@@ -541,6 +551,10 @@ class BibleViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoScrollToActiveVerse(enabled: Boolean) {
         viewModelScope.launch { prefs.setAutoScrollToActiveVerse(enabled) }
+    }
+
+    fun setKeepScreenOnWhilePlaying(enabled: Boolean) {
+        viewModelScope.launch { prefs.setKeepScreenOnWhilePlaying(enabled) }
     }
 
     // Audio pack management

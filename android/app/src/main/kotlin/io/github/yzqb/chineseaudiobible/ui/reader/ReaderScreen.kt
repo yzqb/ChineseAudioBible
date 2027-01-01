@@ -13,6 +13,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -31,10 +32,10 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -47,10 +48,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -62,10 +65,12 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -105,6 +110,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -162,6 +168,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -187,6 +195,7 @@ import io.github.yzqb.chineseaudiobible.ui.components.ExpressiveConnectedButtonG
 import io.github.yzqb.chineseaudiobible.ui.components.JustifiedScriptureText
 import io.github.yzqb.chineseaudiobible.ui.components.SwipeableSnackbarHost
 import io.github.yzqb.chineseaudiobible.ui.components.WavyMediaScrubber
+import io.github.yzqb.chineseaudiobible.ui.components.preventSheetDismissUntilTopGesture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -196,7 +205,9 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -795,7 +806,6 @@ fun ReaderScreen(
                             }
                         }
                 ) {
-                CompositionLocalProvider(LocalOverscrollFactory provides null) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -917,7 +927,6 @@ fun ReaderScreen(
                     )
                 }
                 }
-                }
 
                 // Material 3 Expressive floating pull-to-previous-chapter pill (pure background, zero overlap)
                 if (pullOffsetPx > 1f && prevChapterTarget != null) {
@@ -936,13 +945,13 @@ fun ReaderScreen(
                     )
                 }
 
-                // Material 3 Expressive floating pull-to-next-chapter pill (pure background above player dock)
+                // Material 3 Expressive floating pull-to-next-chapter pill (anchored at 12dp above player dock)
                 if (pullOffsetPx < -1f && nextChapterTarget != null) {
                     val absPull = -pullOffsetPx
                     val gapHeightDp = with(density) { absPull.toDp() }
                     val progress = (absPull / triggerVisualPx).coerceIn(0f, 1f)
                     val dockClearanceDp = with(density) {
-                        if (isPlayerDockVisible) playerDockHeightPx.toDp() + 10.dp else 16.dp
+                        if (isPlayerDockVisible) playerDockHeightPx.toDp() + 10.dp + 12.dp else 16.dp
                     }
                     ExpressivePullChapterIndicator(
                         target = nextChapterTarget,
@@ -975,13 +984,16 @@ fun ReaderScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
+                val isPullingNextChapter = pullOffsetPx < -1f && nextChapterTarget != null
                 FloatingAudioPlayerDock(
                     playback = playback,
                     seekIncrementSeconds = settings.seekIncrementSeconds,
                     isPlayingCurrentChapter = isPlayingCurrentChapter,
                     isTraditional = isTc,
-                    showJumpToActive = (isPlayingCurrentChapter && activeVerseTargetIndex != null && !isActiveVerseVisible) ||
-                        (playback.playingBookId != null && !isPlayingCurrentChapter),
+                    showJumpToActive = !isPullingNextChapter && (
+                        (isPlayingCurrentChapter && activeVerseTargetIndex != null && !isActiveVerseVisible) ||
+                            (playback.playingBookId != null && !isPlayingCurrentChapter)
+                        ),
                     onDockHeightChanged = { playerDockHeightPx = it },
                     onJumpToActive = {
                         autoScrollPausedByDrag = false
@@ -1000,7 +1012,12 @@ fun ReaderScreen(
                         }
                     },
                     onSeekTo = { viewModel.seekTo(it) },
-                    onPrevChapter = { viewModel.goToPreviousChapter(syncAudio = true) },
+                    onPrevChapter = {
+                        if (prevChapterTarget != null) {
+                            pendingSlideDirection = -1
+                        }
+                        viewModel.goToPreviousChapter(syncAudio = true)
+                    },
                     onSeekBack = { viewModel.seekBackward() },
                     onTogglePlay = {
                         autoScrollPausedByDrag = false
@@ -1010,7 +1027,12 @@ fun ReaderScreen(
                         viewModel.togglePlayPause()
                     },
                     onSeekForward = { viewModel.seekForward() },
-                    onNextChapter = { viewModel.goToNextChapter(syncAudio = true) },
+                    onNextChapter = {
+                        if (nextChapterTarget != null) {
+                            pendingSlideDirection = 1
+                        }
+                        viewModel.goToNextChapter(syncAudio = true)
+                    },
                     onOpenSpeed = { showSpeedSheet = true },
                     onOpenSleepTimer = { showSleepSheet = true }
                 )
@@ -1251,167 +1273,170 @@ private fun VerseItemRow(
         )
     }
 
-    Column(
+    // Bounded M3 container: touch ripple (state layer) and active/search highlight
+    // share the exact same horizontally centered RoundedCornerShape(16.dp) bounds,
+    // encompassing cross-refs, speaker labels (e.g. 新郎/新娘), inline superscript verse
+    // numbers, scripture text, inline Selah/footnote markers, and the footnote action button.
+    val animatedHighlightPad by animateDpAsState(
+        targetValue = settings.pageMargin.highlightHorizontalDp.dp,
+        label = "verse_highlight_pad"
+    )
+    val innerStartMargin = (startMargin - animatedHighlightPad).coerceAtLeast(8.dp)
+    val innerEndMargin = (endMargin - animatedHighlightPad).coerceAtLeast(8.dp)
+    val textStartPad = if (verse.isPoetry) (innerStartMargin + 10.dp) else innerStartMargin
+    val highlightBgColor = if (highlightAlpha > 0.005f) {
+        highlightBaseColor.copy(alpha = highlightAlpha)
+    } else {
+        Color.Transparent
+    }
+
+    val (verseAnnotated, prefixLen) = remember(
+        verse.verseLabel,
+        annotated,
+        settings.fontSizeSp,
+        verseNumColor,
+        isActive,
+        isSearchHighlighted,
+        isBookmarked
+    ) {
+        RichScriptureParser.buildVerseWithInlineNumber(
+            verseLabel = verse.verseLabel,
+            body = annotated,
+            bodyFontSizeSp = settings.fontSizeSp,
+            verseNumColor = verseNumColor,
+            isEmphasized = isActive || isSearchHighlighted,
+            hasBookmarkPrefix = isBookmarked
+        )
+    }
+
+    val bookmarkTint = MaterialTheme.colorScheme.tertiary
+    val bookmarkInlineSize = RichScriptureParser.inlineVerseNumberSize(settings.fontSizeSp)
+    val inlineBookmarkContent = remember(isBookmarked, bookmarkTint, bookmarkInlineSize) {
+        if (!isBookmarked) {
+            emptyMap()
+        } else {
+            mapOf(
+                RichScriptureParser.INLINE_BOOKMARK_ID to InlineTextContent(
+                    placeholder = Placeholder(
+                        width = bookmarkInlineSize * 1.15f,
+                        height = bookmarkInlineSize,
+                        placeholderVerticalAlign = PlaceholderVerticalAlign.TextTop
+                    )
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bookmark,
+                            contentDescription = null,
+                            tint = bookmarkTint,
+                            modifier = Modifier.fillMaxSize(0.92f)
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = topSpacing)
+            .padding(horizontal = animatedHighlightPad)
+            .clip(RoundedCornerShape(16.dp))
+            .background(highlightBgColor)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
     ) {
-        if (settings.showCrossRefs) {
-            verse.crossRef(isTc)?.let { xref ->
-                val targets = remember(xref, verse.bookId, books) {
-                    CrossRefParser.parse(xref, verse.bookId, books)
-                }
-                if (targets.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(start = startMargin, end = endMargin, bottom = 5.dp)
-                    ) {
-                        targets.forEach { target ->
-                            Surface(
-                                onClick = { onJumpCrossRef(target) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = textStartPad,
+                    end = innerEndMargin,
+                    top = 7.dp,
+                    bottom = 7.dp
+                )
+        ) {
+            if (settings.showCrossRefs) {
+                verse.crossRef(isTc)?.let { xref ->
+                    val targets = remember(xref, verse.bookId, books) {
+                        CrossRefParser.parse(xref, verse.bookId, books)
+                    }
+                    if (targets.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(bottom = 5.dp)
+                        ) {
+                            targets.forEach { target ->
+                                Surface(
+                                    onClick = { onJumpCrossRef(target) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                                 ) {
-                                    Text(
-                                        text = target.displayLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(Modifier.width(3.dp))
-                                    Icon(
-                                        Icons.AutoMirrored.Rounded.OpenInNew,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-                                        modifier = Modifier.size(11.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = target.displayLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(Modifier.width(3.dp))
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.OpenInNew,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
-                } else {
-                    Text(
-                        text = xref,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                        modifier = Modifier.padding(start = startMargin, end = endMargin, bottom = 4.dp)
-                    )
-                }
-            }
-        }
-        verse.speaker(isTc)?.let { sp ->
-            Text(
-                text = sp,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.padding(start = startMargin, end = endMargin, bottom = 2.dp)
-            )
-        }
-
-        // Bounded M3 container: touch ripple (state layer) and active/search highlight
-        // share the exact same horizontally centered RoundedCornerShape(16.dp) bounds.
-        val animatedHighlightPad by animateDpAsState(
-            targetValue = settings.pageMargin.highlightHorizontalDp.dp,
-            label = "verse_highlight_pad"
-        )
-        val innerStartMargin = (startMargin - animatedHighlightPad).coerceAtLeast(16.dp)
-        val innerEndMargin = (endMargin - animatedHighlightPad).coerceAtLeast(8.dp)
-        val highlightBgColor = if (highlightAlpha > 0.005f) {
-            highlightBaseColor.copy(alpha = highlightAlpha)
-        } else {
-            Color.Transparent
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = animatedHighlightPad)
-                .clip(RoundedCornerShape(16.dp))
-                .background(highlightBgColor)
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = onLongClick
-                )
-        ) {
-            val isMergedVerse = "-" in verse.verseLabel
-            val isThreeDigitVerse = !isMergedVerse && verse.verseLabel.length >= 3
-            val verseNumWidth = (innerStartMargin - if (isThreeDigitVerse) 6.dp else 10.dp)
-                .coerceAtLeast(14.dp)
-
-            Column(
-                horizontalAlignment = Alignment.End,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .width(verseNumWidth)
-                    .padding(top = 10.dp)
-            ) {
-                val displayVerseNum = if (isMergedVerse) {
-                    verse.verseLabel.replace("-", "–\n")
-                } else {
-                    verse.verseLabel
-                }
-                Text(
-                    text = displayVerseNum,
-                    fontSize = when {
-                        isMergedVerse -> 9.5.sp
-                        isThreeDigitVerse -> 9.5.sp
-                        else -> 11.sp
-                    },
-                    lineHeight = when {
-                        isMergedVerse -> 10.sp
-                        isThreeDigitVerse -> 12.sp
-                        else -> 13.sp
-                    },
-                    maxLines = if (isMergedVerse) 2 else 1,
-                    softWrap = false,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                    fontWeight = if (isActive || isSearchHighlighted) FontWeight.Bold else FontWeight.Medium,
-                    color = verseNumColor
-                )
-                if (isBookmarked) {
-                    Icon(
-                        Icons.Rounded.Bookmark,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .size(12.dp)
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = if (verse.isPoetry) (innerStartMargin + 12.dp) else innerStartMargin,
-                        end = innerEndMargin,
-                        top = 7.dp,
-                        bottom = 7.dp
-                    )
-            ) {
-                JustifiedScriptureText(
-                    text = annotated,
-                    fontSize = settings.fontSizeSp.sp,
-                    lineHeight = settings.effectiveLineHeightSp().sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight(settings.fontWeight.weightValue),
-                    justify = !verse.isPoetry
-                )
-                if (verse.footnotes(isTc).isNotEmpty()) {
-                    TextButton(
-                        onClick = onOpenFootnotes,
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
+                    } else {
                         Text(
-                            text = if (isTc) "查看 ${verse.footnotes(isTc).size} 條腳註" else "查看 ${verse.footnotes(isTc).size} 条脚注",
-                            style = MaterialTheme.typography.labelMedium
+                            text = xref,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                            modifier = Modifier.padding(bottom = 4.dp)
                         )
                     }
+                }
+            }
+            verse.speaker(isTc)?.let { sp ->
+                Text(
+                    text = sp,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.padding(bottom = 3.dp)
+                )
+            }
+
+            JustifiedScriptureText(
+                text = verseAnnotated,
+                fontSize = settings.fontSizeSp.sp,
+                lineHeight = settings.effectiveLineHeightSp().sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight(settings.fontWeight.weightValue),
+                justify = !verse.isPoetry,
+                nonJustifiedPrefixLength = prefixLen,
+                inlineContent = inlineBookmarkContent
+            )
+            if (verse.footnotes(isTc).isNotEmpty()) {
+                TextButton(
+                    onClick = onOpenFootnotes,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = if (isTc) "查看 ${verse.footnotes(isTc).size} 條腳註" else "查看 ${verse.footnotes(isTc).size} 条脚注",
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
             }
         }
@@ -1499,86 +1524,97 @@ private fun FloatingAudioPlayerDock(
         ) {
             AnimatedContent(
                 targetState = isScrubbing,
+                contentAlignment = Alignment.Center,
                 transitionSpec = {
                     (fadeIn(pillFadeSpec) + scaleIn(initialScale = 0.92f, animationSpec = pillScaleSpec)) togetherWith
                         (fadeOut(pillFadeSpec) + scaleOut(targetScale = 0.92f, animationSpec = pillScaleSpec))
                 },
                 label = "dock_floating_pill_mode"
             ) { scrubbingMode ->
-                Box(
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
-                ) {
-                    if (scrubbingMode) {
-                        Surface(
-                            shape = CircleShape,
-                            color = scrubPillBg,
-                            tonalElevation = 4.dp,
-                            shadowElevation = 3.dp
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                // Match exact capsule height & coordinates between clickable and non-clickable pills
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)
+                    ) {
+                        if (scrubbingMode) {
+                            Surface(
+                                shape = CircleShape,
+                                color = scrubPillBg,
+                                tonalElevation = 4.dp,
+                                shadowElevation = 3.dp,
+                                modifier = Modifier.height(40.dp)
                             ) {
-                                if (isScrubCancelled) {
-                                    Icon(
-                                        Icons.Rounded.Close,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = if (isTraditional) "放開取消跳轉" else "松开取消跳转",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                } else {
-                                    Icon(
-                                        Icons.Rounded.ArrowUpward,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = if (isTraditional) "上滑取消跳轉" else "上滑取消跳转",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (isScrubCancelled) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (isTraditional) "放開取消跳轉" else "松开取消跳转",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Rounded.ArrowUpward,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (isTraditional) "上滑取消跳轉" else "上滑取消跳转",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    } else {
-                        Surface(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onJumpToActive()
-                            },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            tonalElevation = 4.dp,
-                            shadowElevation = 3.dp
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        } else {
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onJumpToActive()
+                                },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                tonalElevation = 4.dp,
+                                shadowElevation = 3.dp,
+                                modifier = Modifier.height(40.dp)
                             ) {
-                                Icon(
-                                    Icons.Rounded.MyLocation,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = "回到播放位置",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.MyLocation,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "回到播放位置",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }
@@ -1964,10 +2000,36 @@ private fun SpeedControlSheet(
     onDismiss: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val clampedCurrent = currentSpeed.coerceIn(0.5f, 3.0f)
+    val isModified = abs(clampedCurrent - 1.0f) >= 0.01f
+    var lastDragHapticMs by remember { mutableLongStateOf(0L) }
+
+    val speedSliderState = remember {
+        SliderState(
+            value = clampedCurrent,
+            steps = 0, // Clean M3E continuous track; snapped to 0.1x precision in onValueChange
+            trackRange = 0.5f..3.0f
+        )
+    }
+    val sliderSpringSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    LaunchedEffect(clampedCurrent, speedSliderState.isDragging) {
+        if (!speedSliderState.isDragging && abs(speedSliderState.value - clampedCurrent) > 0.002f) {
+            animate(
+                initialValue = speedSliderState.value,
+                targetValue = clampedCurrent,
+                animationSpec = sliderSpringSpec
+            ) { value, _ ->
+                if (!speedSliderState.isDragging) {
+                    speedSliderState.value = value.coerceIn(0.5f, 3.0f)
+                }
+            }
+        }
+    }
+
     val rows = remember {
         listOf(
-            listOf(0.5f, 0.75f, 1.0f),
-            listOf(1.25f, 1.5f, 2.0f)
+            listOf(0.75f, 1.0f, 1.25f),
+            listOf(1.5f, 1.75f, 2.0f)
         )
     }
 
@@ -1977,12 +2039,13 @@ private fun SpeedControlSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
                 .navigationBarsPadding()
-                .padding(bottom = 24.dp)
+                .padding(bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 16.dp),
+                    .heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -1991,8 +2054,122 @@ private fun SpeedControlSheet(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold
                 )
+                AnimatedVisibility(
+                    visible = isModified,
+                    enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleIn(
+                        initialScale = 0.88f,
+                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                    ),
+                    exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(
+                        targetScale = 0.88f,
+                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec()
+                    )
+                ) {
+                    TextButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSetSpeed(1.0f)
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text(if (isTraditional) "恢復原速" else "恢复原速")
+                    }
+                }
             }
 
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "${trimSpeed(clampedCurrent)}x",
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontFeatureSettings = "tnum"
+                ),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalIconButton(
+                    onClick = {
+                        val next = (floor(clampedCurrent * 10f - 0.01f) / 10f).coerceAtLeast(0.5f)
+                        if (abs(next - clampedCurrent) >= 0.005f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSetSpeed(next)
+                        }
+                    },
+                    enabled = clampedCurrent > 0.501f
+                ) {
+                    Icon(
+                        Icons.Rounded.Remove,
+                        contentDescription = "降低 0.1 倍速"
+                    )
+                }
+                Slider(
+                    state = speedSliderState,
+                    onValueChange = { raw ->
+                        val clampedRaw = raw.coerceIn(0.5f, 3.0f)
+                        speedSliderState.value = clampedRaw
+                        val snapped = (round(clampedRaw * 10f) / 10f).coerceIn(0.5f, 3.0f)
+                        if (abs(snapped - clampedCurrent) >= 0.01f) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastDragHapticMs >= 45L) {
+                                lastDragHapticMs = now
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onSetSpeed(snapped)
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics {
+                            contentDescription = if (isTraditional) {
+                                "目前 ${trimSpeed(clampedCurrent)} 倍速"
+                            } else {
+                                "当前 ${trimSpeed(clampedCurrent)} 倍速"
+                            }
+                        }
+                )
+                FilledTonalIconButton(
+                    onClick = {
+                        val next = (ceil(clampedCurrent * 10f + 0.01f) / 10f).coerceAtMost(3.0f)
+                        if (abs(next - clampedCurrent) >= 0.005f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSetSpeed(next)
+                        }
+                    },
+                    enabled = clampedCurrent < 2.999f
+                ) {
+                    Icon(
+                        Icons.Rounded.Add,
+                        contentDescription = "提高 0.1 倍速"
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 58.dp)
+                    .offset(y = (-4).dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "0.5x",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "3.0x",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 rows.forEach { row ->
                     Row(
@@ -2000,7 +2177,7 @@ private fun SpeedControlSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         row.forEach { spd ->
-                            val isSelected = abs(currentSpeed - spd) < 0.03f
+                            val isSelected = abs(clampedCurrent - spd) < 0.01f
                             ExpressiveSheetOptionTile(
                                 label = "${trimSpeed(spd)}x",
                                 isSelected = isSelected,
@@ -2113,7 +2290,7 @@ private fun SleepTimerSheet(
             label = "sleep_sheet_page"
         ) { inCustomPicker ->
         if (!inCustomPicker) {
-            val presetMinutesSet = remember { setOf(15, 30, 45, 60, 120) }
+            val presetMinutesSet = remember { setOf(10, 15, 30, 45, 60) }
             val customMinutesActive = (sleepMode as? SleepTimerMode.Minutes)
                 ?.takeIf { it.minutes !in presetMinutesSet }
 
@@ -2178,12 +2355,12 @@ private fun SleepTimerSheet(
                         )
                     }
 
-                    // Row 2 (3 columns): 15 分钟 | 30 分钟 | 45 分钟
+                    // Row 2 (3 columns): 10 分钟 | 15 分钟 | 30 分钟
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        listOf(15, 30, 45).forEach { mins ->
+                        listOf(10, 15, 30).forEach { mins ->
                             val mode = SleepTimerMode.Minutes(mins)
                             ExpressiveSheetOptionTile(
                                 label = if (isTraditional) "$mins 分鐘" else "$mins 分钟",
@@ -2197,26 +2374,26 @@ private fun SleepTimerSheet(
                         }
                     }
 
-                    // Row 3 (3 columns): 1 小时 | 2 小时 | 自定义…
+                    // Row 3 (3 columns): 45 分钟 | 1 小时 | 自定义…
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        ExpressiveSheetOptionTile(
+                            label = if (isTraditional) "45 分鐘" else "45 分钟",
+                            isSelected = sleepMode == SleepTimerMode.Minutes(45),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectMode(SleepTimerMode.Minutes(45))
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                         ExpressiveSheetOptionTile(
                             label = if (isTraditional) "1 小時" else "1 小时",
                             isSelected = sleepMode == SleepTimerMode.Minutes(60),
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelectMode(SleepTimerMode.Minutes(60))
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ExpressiveSheetOptionTile(
-                            label = if (isTraditional) "2 小時" else "2 小时",
-                            isSelected = sleepMode == SleepTimerMode.Minutes(120),
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectMode(SleepTimerMode.Minutes(120))
                             },
                             modifier = Modifier.weight(1f)
                         )
@@ -2412,6 +2589,7 @@ private fun BookChapterPickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        contentWindowInsets = { WindowInsets(0) },
         properties = ModalBottomSheetProperties(
             shouldDismissOnBackPress = pickedBook == null
         )
@@ -2445,12 +2623,12 @@ private fun BookChapterPickerSheet(
                 }
             }
         }
+        val navBarBottomPad = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 420.dp, max = 640.dp)
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
         ) {
             val pickerSlideSpec = MaterialTheme.motionScheme.fastSpatialSpec<IntOffset>()
             val pickerFadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
@@ -2483,20 +2661,51 @@ private fun BookChapterPickerSheet(
                 )
                 Spacer(Modifier.height(12.dp))
 
-                val groupedDivisions = remember(books, selectedTestament) {
+                AnimatedContent(
+                    targetState = selectedTestament,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    transitionSpec = {
+                        val forward = targetState.ordinal >= initialState.ordinal
+                        if (forward) {
+                            (slideInHorizontally(pickerSlideSpec) { it / 8 } +
+                                fadeIn(pickerFadeSpec)) togetherWith
+                                (slideOutHorizontally(pickerSlideSpec) { -it / 8 } +
+                                    fadeOut(pickerFadeSpec))
+                        } else {
+                            (slideInHorizontally(pickerSlideSpec) { -it / 8 } +
+                                fadeIn(pickerFadeSpec)) togetherWith
+                                (slideOutHorizontally(pickerSlideSpec) { it / 8 } +
+                                    fadeOut(pickerFadeSpec))
+                        }
+                    },
+                    label = "book_picker_testament_page"
+                ) { testament ->
+                val bookGridState = rememberLazyGridState()
+                val bookOverscroll = rememberOverscrollEffect()
+                val groupedDivisions = remember(books, testament) {
                     val byId = books.associateBy { it.id }
                     BibleDivision.entries
-                        .filter { it.testament == selectedTestament }
+                        .filter { it.testament == testament }
                         .mapNotNull { div ->
                             val divBooks = div.bookIds.mapNotNull { byId[it] }
                             if (divBooks.isEmpty()) null else div to divBooks
                         }
                 }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .preventSheetDismissUntilTopGesture(bookOverscroll)
+                ) {
                 LazyVerticalGrid(
+                    state = bookGridState,
+                    overscrollEffect = bookOverscroll,
                     columns = GridCells.Adaptive(minSize = 104.dp),
+                    contentPadding = PaddingValues(bottom = navBarBottomPad + 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxSize()
                 ) {
                     groupedDivisions.forEachIndexed { divIdx, (division, divBooks) ->
                         item(
@@ -2558,8 +2767,12 @@ private fun BookChapterPickerSheet(
                     }
                 }
                 }
+                }
+                }
             } else {
                 val b = currentPickedBook
+                val chapterGridState = rememberLazyGridState()
+                val chapterOverscroll = rememberOverscrollEffect()
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -2596,11 +2809,20 @@ private fun BookChapterPickerSheet(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .preventSheetDismissUntilTopGesture(chapterOverscroll)
+                    ) {
                     LazyVerticalGrid(
+                        state = chapterGridState,
+                        overscrollEffect = chapterOverscroll,
                         columns = GridCells.Adaptive(minSize = 58.dp),
+                        contentPadding = PaddingValues(bottom = navBarBottomPad + 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         items((1..b.chapterCount).toList()) { ch ->
                             val isCur = b.id == currentBookId && ch == currentChapter
@@ -2629,6 +2851,7 @@ private fun BookChapterPickerSheet(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -2736,11 +2959,22 @@ private fun ExpressivePullChapterIndicator(
     val ringProgressColor = MaterialTheme.colorScheme.primary.copy(alpha = ringAlpha)
     val cookiePath = remember { Path() }
 
-    Box(
-        modifier = modifier
+    val containerModifier = if (isTop) {
+        modifier
             .height(gapHeightDp.coerceAtLeast(1.dp))
-            .clipToBounds(),
-        contentAlignment = Alignment.Center
+            .clipToBounds()
+    } else {
+        modifier
+    }
+    val gentleFloatPx = if (isTop) {
+        0f
+    } else {
+        -((gapHeightDp.value - 48f).coerceAtLeast(0f) * 0.16f)
+    }
+
+    Box(
+        modifier = containerModifier,
+        contentAlignment = if (isTop) Alignment.Center else Alignment.BottomCenter
     ) {
         Box(
             modifier = Modifier
@@ -2748,8 +2982,11 @@ private fun ExpressivePullChapterIndicator(
                     alpha = revealAlpha
                     scaleX = pillScale
                     scaleY = pillScale
+                    if (!isTop) {
+                        translationY = gentleFloatPx.dp.toPx()
+                    }
                 }
-                .padding(horizontal = 20.dp, vertical = 6.dp)
+                .padding(horizontal = 20.dp, vertical = if (isTop) 6.dp else 0.dp)
         ) {
             Surface(
                 shape = CircleShape,

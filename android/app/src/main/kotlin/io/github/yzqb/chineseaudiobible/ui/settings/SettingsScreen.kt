@@ -415,21 +415,29 @@ fun SettingsScreen(
                         }
                         Spacer(Modifier.height(6.dp))
 
-                        val previewStartPad by animateDpAsState(
-                            targetValue = (settings.pageMargin.startDp - 6).coerceAtLeast(18).dp,
+                        val previewHorizontalPad by animateDpAsState(
+                            targetValue = (settings.pageMargin.startDp - 4).coerceAtLeast(12).dp,
                             animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                            label = "preview_start_margin"
-                        )
-                        val previewEndPad by animateDpAsState(
-                            targetValue = (settings.pageMargin.endDp - 6).coerceAtLeast(10).dp,
-                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                            label = "preview_end_margin"
+                            label = "preview_horizontal_margin"
                         )
                         val verseNumColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.88f)
                         val previewSampleText = if (isTc) {
                             "起初，神創造天地。地是空虛混沌，淵面黑暗；神的靈運行在水面上。"
                         } else {
                             "起初，神创造天地。地是空虚混沌，渊面黑暗；神的灵运行在水面上。"
+                        }
+                        val (previewAnnotated, previewPrefixLen) = remember(
+                            previewSampleText,
+                            settings.fontSizeSp,
+                            verseNumColor
+                        ) {
+                            RichScriptureParser.buildVerseWithInlineNumber(
+                                verseLabel = "1",
+                                body = androidx.compose.ui.text.AnnotatedString(previewSampleText),
+                                bodyFontSizeSp = settings.fontSizeSp,
+                                verseNumColor = verseNumColor,
+                                isEmphasized = false
+                            )
                         }
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -441,30 +449,17 @@ fun SettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 14.dp)
+                                    .padding(horizontal = previewHorizontalPad, vertical = 14.dp)
                             ) {
-                                Text(
-                                    text = "1",
-                                    fontSize = 11.sp,
-                                    lineHeight = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = verseNumColor,
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .width((previewStartPad - 6.dp).coerceAtLeast(12.dp))
-                                        .padding(top = 3.dp),
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.End
-                                )
                                 JustifiedScriptureText(
-                                    text = androidx.compose.ui.text.AnnotatedString(previewSampleText),
+                                    text = previewAnnotated,
                                     fontSize = settings.fontSizeSp.sp,
                                     lineHeight = settings.effectiveLineHeightSp().sp,
                                     fontWeight = FontWeight(settings.fontWeight.weightValue),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     justify = true,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = previewStartPad, end = previewEndPad)
+                                    nonJustifiedPrefixLength = previewPrefixLen,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
@@ -712,7 +707,7 @@ fun SettingsScreen(
                     }
 
                     Surface(
-                        shape = segmentShape(SegmentPos.BOTTOM),
+                        shape = segmentShape(SegmentPos.MIDDLE),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -720,6 +715,19 @@ fun SettingsScreen(
                             title = if (isTc) "自動連播下一章" else "自动连播下一章",
                             checked = settings.autoContinueNextChapter,
                             onCheckedChange = { viewModel.setAutoContinueNextChapter(it) },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Surface(
+                        shape = segmentShape(SegmentPos.BOTTOM),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        SettingSwitchRow(
+                            title = if (isTc) "播放時保持螢幕常亮" else "播放时保持屏幕常亮",
+                            checked = settings.keepScreenOnWhilePlaying,
+                            onCheckedChange = { viewModel.setKeepScreenOnWhilePlaying(it) },
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                         )
                     }

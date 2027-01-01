@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.RoundedCorner
 import android.view.View
+import android.view.WindowManager
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -144,7 +146,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             val vm: BibleViewModel = viewModel()
             val settings by vm.settings.collectAsStateWithLifecycle()
+            val playback by vm.playbackState.collectAsStateWithLifecycle()
             val context = LocalContext.current
+
+            val shouldKeepScreenOn = settings.keepScreenOnWhilePlaying && playback.isPlaying
+            DisposableEffect(shouldKeepScreenOn) {
+                if (shouldKeepScreenOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                onDispose {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
             val view = LocalView.current
             val density = LocalDensity.current
             val layoutDirection = LocalLayoutDirection.current

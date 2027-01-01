@@ -42,6 +42,7 @@ class UserPreferences(private val context: Context) {
         val SEEK_INCREMENT_SEC = intPreferencesKey("seek_increment_sec")
         val AUTO_CONTINUE = booleanPreferencesKey("auto_continue")
         val AUTO_SCROLL = booleanPreferencesKey("auto_scroll")
+        val KEEP_SCREEN_ON_WHILE_PLAYING = booleanPreferencesKey("keep_screen_on_while_playing")
         val LAST_BOOK_ID = intPreferencesKey("last_book_id")
         val LAST_CHAPTER = intPreferencesKey("last_chapter")
         val LAST_VERSE = intPreferencesKey("last_verse")
@@ -71,10 +72,11 @@ class UserPreferences(private val context: Context) {
             } ?: PageMarginSize.MEDIUM,
             showProperNameUnderline = p[Keys.SHOW_PROPER_NAME_UNDERLINE] ?: true,
             showCrossRefs = p[Keys.SHOW_CROSS_REFS] ?: true,
-            playbackSpeed = (p[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.5f),
+            playbackSpeed = (p[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 3.0f),
             seekIncrementSeconds = normalizeSeekIncrement(p[Keys.SEEK_INCREMENT_SEC] ?: 10),
             autoContinueNextChapter = p[Keys.AUTO_CONTINUE] ?: true,
             autoScrollToActiveVerse = p[Keys.AUTO_SCROLL] ?: true,
+            keepScreenOnWhilePlaying = p[Keys.KEEP_SCREEN_ON_WHILE_PLAYING] ?: true,
             lastBookId = p[Keys.LAST_BOOK_ID] ?: 1,
             lastChapter = p[Keys.LAST_CHAPTER] ?: 1,
             lastVerse = (p[Keys.LAST_VERSE] ?: 1).coerceAtLeast(1),
@@ -127,7 +129,7 @@ class UserPreferences(private val context: Context) {
     }
 
     suspend fun setPlaybackSpeed(speed: Float) {
-        context.dataStore.edit { it[Keys.PLAYBACK_SPEED] = speed.coerceIn(0.5f, 2.5f) }
+        context.dataStore.edit { it[Keys.PLAYBACK_SPEED] = speed.coerceIn(0.5f, 3.0f) }
     }
 
     suspend fun setSeekIncrementSeconds(seconds: Int) {
@@ -155,6 +157,10 @@ class UserPreferences(private val context: Context) {
 
     suspend fun setAutoScrollToActiveVerse(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_SCROLL] = enabled }
+    }
+
+    suspend fun setKeepScreenOnWhilePlaying(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.KEEP_SCREEN_ON_WHILE_PLAYING] = enabled }
     }
 
     suspend fun saveReadingLocation(bookId: Int, chapter: Int, verse: Int) {

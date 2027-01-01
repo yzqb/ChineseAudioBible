@@ -3,9 +3,11 @@ package io.github.yzqb.chineseaudiobible.ui.components
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -43,6 +45,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -63,6 +67,7 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.sin
@@ -101,7 +106,7 @@ fun SwipeableSnackbarHost(
 @Composable
 fun <T> ExpressiveConnectedButtonGroup(
     options: List<Pair<T, String>>,
-    selected: T,
+    selected: T?,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -133,6 +138,36 @@ fun <T> ExpressiveConnectedButtonGroup(
             }
         }
     }
+}
+
+/**
+ * Absorbs leftover downward fling momentum when an inner scrollable list actively flings back
+ * to the top and slams into the top boundary, preventing accidental ModalBottomSheet dismissal
+ * (especially noticeable on tablets where wide grids are short).
+ * When [overscrollEffect] is supplied, the absorbed top-hit velocity is forwarded directly to it
+ * so Android 12+ native Stretch Overscroll still plays at the top edge without dismissing the sheet.
+ * All manual drags and top-start downward flicks pass straight through untouched so sheet
+ * dismissal retains 100% native Material 3 physics.
+ */
+@Composable
+fun Modifier.preventSheetDismissUntilTopGesture(
+    overscrollEffect: OverscrollEffect? = null
+): Modifier {
+    val currentOverscroll by rememberUpdatedState(overscrollEffect)
+    val connection = remember {
+        object : NestedScrollConnection {
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                return if (consumed.y > 100f && available.y > 0f) {
+                    val absorbed = Velocity(0f, available.y)
+                    currentOverscroll?.applyToFling(absorbed) { Velocity.Zero }
+                    absorbed
+                } else {
+                    Velocity.Zero
+                }
+            }
+        }
+    }
+    return this.nestedScroll(connection)
 }
 
 /**
@@ -388,6 +423,8 @@ fun JustifiedScriptureText(
     color: Color,
     fontWeight: FontWeight = FontWeight.Normal,
     justify: Boolean = true,
+    nonJustifiedPrefixLength: Int = 0,
+    inlineContent: Map<String, InlineTextContent> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     val baseStyle = TextStyle(
@@ -405,29 +442,57 @@ fun JustifiedScriptureText(
         Text(
             text = text,
             style = baseStyle,
+            inlineContent = inlineContent,
             modifier = modifier.fillMaxWidth()
         )
         return
     }
 
+    val placeholders = remember(text, inlineContent) {
+        if (inlineContent.isEmpty()) {
+            emptyList()
+        } else {
+            text.getStringAnnotations(
+                tag = "androidx.compose.foundation.text.inlineContent",
+                start = 0,
+                end = text.length
+            ).mapNotNull { ann ->
+                inlineContent[ann.item]?.placeholder?.let { ph ->
+                    AnnotatedString.Range(ph, ann.start, ann.end)
+                }
+            }
+        }
+    }
+
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val maxWidthPx = constraints.maxWidth
         if (maxWidthPx <= 0) {
-            Text(text = text, style = baseStyle, modifier = Modifier.fillMaxWidth())
+            Text(
+                text = text,
+                style = baseStyle,
+                inlineContent = inlineContent,
+                modifier = Modifier.fillMaxWidth()
+            )
         } else {
             val textMeasurer = rememberTextMeasurer()
             val density = LocalDensity.current
-            val layout = remember(text, baseStyle, maxWidthPx) {
+            val layout = remember(text, baseStyle, maxWidthPx, placeholders) {
                 textMeasurer.measure(
                     text = text,
                     style = baseStyle,
+                    placeholders = placeholders,
                     constraints = Constraints(maxWidth = maxWidthPx)
                 )
             }
             if (layout.lineCount <= 1) {
-                Text(text = text, style = baseStyle, modifier = Modifier.fillMaxWidth())
+                Text(
+                    text = text,
+                    style = baseStyle,
+                    inlineContent = inlineContent,
+                    modifier = Modifier.fillMaxWidth()
+                )
             } else {
-                val justifiedText = remember(layout, text, density, maxWidthPx, fontSize) {
+                val justifiedText = remember(layout, text, density, maxWidthPx, fontSize, nonJustifiedPrefixLength) {
                     val charPx = with(density) { fontSize.toPx() }
                     buildAnnotatedString {
                         var appendedAny = false
@@ -442,17 +507,25 @@ fun JustifiedScriptureText(
                                 (rawEnd < text.length && text[rawEnd] == '\n')
                             val lineStartInOut = length
                             append(rawLine)
-                            if (!isHardEnd && rawLine.length >= 4) {
+                            val skipPrefix = if (i == 0) {
+                                nonJustifiedPrefixLength.coerceIn(0, rawLine.length)
+                            } else {
+                                0
+                            }
+                            val stretchStart = lineStartInOut + skipPrefix
+                            val stretchEnd = lineStartInOut + rawLine.length - 1
+                            val gapCount = stretchEnd - stretchStart
+                            if (!isHardEnd && gapCount >= 3) {
                                 val lineWidthPx = layout.getLineRight(i) - layout.getLineLeft(i)
                                 val remainingPx = (maxWidthPx.toFloat() - lineWidthPx).coerceAtLeast(0f)
                                 if (remainingPx > 1f && remainingPx < charPx * 2.5f) {
                                     val extraSp = with(density) {
-                                        ((remainingPx * 0.95f) / (rawLine.length - 1)).toSp()
+                                        ((remainingPx * 0.95f) / gapCount).toSp()
                                     }
                                     addStyle(
                                         SpanStyle(letterSpacing = extraSp),
-                                        start = lineStartInOut,
-                                        end = lineStartInOut + rawLine.length - 1
+                                        start = stretchStart,
+                                        end = stretchEnd
                                     )
                                 }
                             }
@@ -462,6 +535,7 @@ fun JustifiedScriptureText(
                 Text(
                     text = justifiedText,
                     style = baseStyle,
+                    inlineContent = inlineContent,
                     softWrap = false,
                     overflow = TextOverflow.Visible,
                     modifier = Modifier.fillMaxWidth()

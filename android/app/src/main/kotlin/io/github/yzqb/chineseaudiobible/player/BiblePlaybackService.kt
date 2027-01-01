@@ -184,15 +184,26 @@ class BiblePlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = mediaSession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
-            stopSelf()
+        val app = application as AudioBibleApp
+        app.playerController.onTaskRemoved()
+        mediaSession?.run {
+            player.playWhenReady = false
+            player.stop()
+            player.clearMediaItems()
+            player.release()
+            release()
         }
+        mediaSession = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         serviceScope.cancel()
         mediaSession?.run {
+            player.stop()
+            player.clearMediaItems()
             player.release()
             release()
         }

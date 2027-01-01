@@ -148,6 +148,41 @@ class BiblePlayerController(
         }
     }
 
+    fun hydrateChapterPreview(
+        bookId: Int,
+        chapter: Int,
+        durationMs: Long,
+        savedPositionMs: Long,
+        playbackSpeed: Float? = null
+    ) {
+        val cur = _state.value
+        val hasLoadedSession = cur.isPlaying || cur.isBuffering || (controller?.mediaItemCount ?: 0) > 0
+        if (hasLoadedSession) {
+            if (playbackSpeed != null) {
+                _state.update { it.copy(playbackSpeed = playbackSpeed) }
+            }
+            return
+        }
+        val safeDur = durationMs.coerceAtLeast(0L)
+        val safePos = if (safeDur > 0L) {
+            savedPositionMs.coerceIn(0L, safeDur)
+        } else {
+            savedPositionMs.coerceAtLeast(0L)
+        }
+        _state.update {
+            it.copy(
+                playingBookId = bookId,
+                playingChapter = chapter,
+                isPlaying = false,
+                isBuffering = false,
+                positionMs = safePos,
+                durationMs = safeDur,
+                activeVerse = null,
+                playbackSpeed = playbackSpeed ?: it.playbackSpeed
+            )
+        }
+    }
+
     fun stopAndReset() {
         chapterLoadJob?.cancel()
         chapterLoadJob = null
@@ -343,11 +378,19 @@ class BiblePlayerController(
                 }
                 mc.play()
             } else {
-                val settings = userPreferences.settingsFlow.first()
-                val resumeMs = if (settings.lastBookId == currentViewBookId && settings.lastChapter == currentViewChapter) {
-                    settings.lastPositionMs
+                val resumeMs = if (
+                    cur.playingBookId == currentViewBookId &&
+                    cur.playingChapter == currentViewChapter &&
+                    cur.positionMs > 0L
+                ) {
+                    cur.positionMs
                 } else {
-                    0L
+                    val settings = userPreferences.settingsFlow.first()
+                    if (settings.lastBookId == currentViewBookId && settings.lastChapter == currentViewChapter) {
+                        settings.lastPositionMs
+                    } else {
+                        0L
+                    }
                 }
                 playChapterOrSeek(currentViewBookId, currentViewChapter, resumeMs, isTraditional)
             }
@@ -355,8 +398,17 @@ class BiblePlayerController(
     }
 
     fun seekTo(positionMs: Long) {
-        val clamped = positionMs.coerceAtLeast(0L)
-        controller?.seekTo(clamped)
+        val cur = _state.value
+        val maxDur = cur.durationMs.takeIf { it > 0L }
+        val clamped = if (maxDur != null) {
+            positionMs.coerceIn(0L, maxDur)
+        } else {
+            positionMs.coerceAtLeast(0L)
+        }
+        val mc = controller
+        if (mc != null && mc.isConnected && mc.mediaItemCount > 0) {
+            mc.seekTo(clamped)
+        }
         _state.update { it.copy(positionMs = clamped) }
         persistCurrentPosition()
     }
@@ -413,7 +465,7 @@ class BiblePlayerController(
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        val clamped = (kotlin.math.round(speed * 20f) / 20f).coerceIn(0.5f, 2.0f)
+        val clamped = (kotlin.math.round(speed * 20f) / 20f).coerceIn(0.5f, 3.0f)
         controller?.setPlaybackSpeed(clamped)
         _state.update { it.copy(playbackSpeed = clamped) }
         scope.launch { userPreferences.setPlaybackSpeed(clamped) }
@@ -502,6 +554,30 @@ class BiblePlayerController(
         val pos = controller?.currentPosition ?: cur.positionMs
         scope.launch {
             userPreferences.savePlaybackLocation(bid, ch, cur.activeVerse, pos)
+        }
+    }
+
+    fun onTaskRemoved() {
+        persistCurrentPosition()
+        chapterLoadJob?.cancel()
+        chapterLoadJob = null
+        pollJob?.cancel()
+        pollJob = null
+        sleepJob?.cancel()
+        sleepJob = null
+        controller?.let { mc ->
+            mc.removeListener(playerListener)
+            mc.release()
+        }
+        controller = null
+        audioPackManager.setActivePlayingChapter(null, null)
+        _state.update {
+            it.copy(
+                isPlaying = false,
+                isBuffering = false,
+                sleepMode = SleepTimerMode.Off,
+                sleepRemainingMs = 0L
+            )
         }
     }
 

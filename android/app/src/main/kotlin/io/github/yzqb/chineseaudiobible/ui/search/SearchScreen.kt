@@ -11,14 +11,14 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -93,6 +94,7 @@ import io.github.yzqb.chineseaudiobible.data.model.SearchScope
 import io.github.yzqb.chineseaudiobible.data.model.Testament
 import io.github.yzqb.chineseaudiobible.ui.BibleViewModel
 import io.github.yzqb.chineseaudiobible.ui.components.ExpressiveConnectedButtonGroup
+import io.github.yzqb.chineseaudiobible.ui.components.preventSheetDismissUntilTopGesture
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -533,7 +535,6 @@ fun SearchScreen(
         SearchScopeSheet(
             currentScope = searchState.scope,
             books = books,
-            currentBook = currentBook,
             isTraditional = isTc,
             onSelectScope = { scope ->
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -594,16 +595,20 @@ private fun ExpressiveSearchFilterChip(
     )
 }
 
+private enum class TopScopeTab {
+    ALL,
+    OT,
+    NT
+}
+
 @OptIn(
     ExperimentalMaterial3Api::class,
-    ExperimentalMaterial3ExpressiveApi::class,
-    ExperimentalLayoutApi::class
+    ExperimentalMaterial3ExpressiveApi::class
 )
 @Composable
 private fun SearchScopeSheet(
     currentScope: SearchScope,
     books: List<Book>,
-    currentBook: Book?,
     isTraditional: Boolean,
     onSelectScope: (SearchScope) -> Unit,
     onDismiss: () -> Unit
@@ -612,27 +617,43 @@ private fun SearchScopeSheet(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
-    val initialTestament = when (currentScope) {
+    val scrollState = rememberScrollState()
+
+    val initialBrowsingTestament = when (currentScope) {
         is SearchScope.ByTestament -> currentScope.testament
         is SearchScope.ByDivision -> currentScope.division.testament
-        is SearchScope.ByBook -> books.firstOrNull { it.id == currentScope.bookId }?.testament ?: Testament.OT
-        SearchScope.All -> currentBook?.testament ?: Testament.OT
+        is SearchScope.ByBook -> books.firstOrNull { it.id == currentScope.bookId }?.testament
+        SearchScope.All -> null
     }
-    var activeTestament by remember { mutableStateOf(initialTestament) }
+    var browsingTestament by remember { mutableStateOf(initialBrowsingTestament) }
     LaunchedEffect(currentScope) {
         when (currentScope) {
-            is SearchScope.ByTestament -> activeTestament = currentScope.testament
-            is SearchScope.ByDivision -> activeTestament = currentScope.division.testament
+            SearchScope.All -> browsingTestament = null
+            is SearchScope.ByTestament -> browsingTestament = currentScope.testament
+            is SearchScope.ByDivision -> browsingTestament = currentScope.division.testament
             is SearchScope.ByBook -> {
-                books.firstOrNull { it.id == currentScope.bookId }?.let { activeTestament = it.testament }
+                books.firstOrNull { it.id == currentScope.bookId }?.let {
+                    browsingTestament = it.testament
+                }
             }
-            SearchScope.All -> Unit
         }
     }
-    val groupedDivisions = remember(books, activeTestament) {
+    LaunchedEffect(browsingTestament) {
+        scrollState.scrollTo(0)
+    }
+
+    val selectedTopTab: TopScopeTab? = when (currentScope) {
+        SearchScope.All -> TopScopeTab.ALL
+        is SearchScope.ByTestament -> {
+            if (currentScope.testament == Testament.OT) TopScopeTab.OT else TopScopeTab.NT
+        }
+        else -> null
+    }
+
+    val groupedDivisions = remember(books, browsingTestament) {
         val byId = books.associateBy { it.id }
         BibleDivision.entries
-            .filter { it.testament == activeTestament }
+            .filter { browsingTestament == null || it.testament == browsingTestament }
             .mapNotNull { div ->
                 val divBooks = div.bookIds.mapNotNull { byId[it] }
                 if (divBooks.isEmpty()) null else div to divBooks
@@ -641,15 +662,14 @@ private fun SearchScopeSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState
+        sheetState = sheetState,
+        contentWindowInsets = { WindowInsets(0) }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .heightIn(min = 380.dp, max = 640.dp)
                 .padding(horizontal = 24.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -669,147 +689,158 @@ private fun SearchScopeSheet(
             }
 
             Spacer(Modifier.height(10.dp))
-            Text(
-                text = if (isTraditional) "快捷範圍" else "快捷范围",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                ExpressiveSearchFilterChip(
-                    selected = currentScope == SearchScope.All,
-                    label = if (isTraditional) "全部聖經" else "全部圣经",
-                    onClick = { onSelectScope(SearchScope.All) }
-                )
-                if (currentBook != null) {
-                    val sel = currentScope == SearchScope.ByBook(currentBook.id)
-                    ExpressiveSearchFilterChip(
-                        selected = sel,
-                        label = (if (isTraditional) "當前：" else "当前：") + currentBook.name(isTraditional),
-                        onClick = { onSelectScope(SearchScope.ByBook(currentBook.id)) }
-                    )
-                }
-                ExpressiveSearchFilterChip(
-                    selected = currentScope == SearchScope.ByTestament(Testament.OT),
-                    label = if (isTraditional) "舊約 (39)" else "旧约 (39)",
-                    onClick = { onSelectScope(SearchScope.ByTestament(Testament.OT)) }
-                )
-                ExpressiveSearchFilterChip(
-                    selected = currentScope == SearchScope.ByTestament(Testament.NT),
-                    label = if (isTraditional) "新約 (27)" else "新约 (27)",
-                    onClick = { onSelectScope(SearchScope.ByTestament(Testament.NT)) }
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = if (isTraditional) "按書卷分類" else "按书卷分类",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(6.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                BibleDivision.entries.forEach { div ->
-                    ExpressiveSearchFilterChip(
-                        selected = currentScope == SearchScope.ByDivision(div),
-                        label = div.label(isTraditional),
-                        onClick = { onSelectScope(SearchScope.ByDivision(div)) }
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = if (isTraditional) "按指定書卷" else "按指定书卷",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(8.dp))
             ExpressiveConnectedButtonGroup(
                 options = listOf(
-                    Testament.OT to (if (isTraditional) "舊約 (39)" else "旧约 (39)"),
-                    Testament.NT to (if (isTraditional) "新約 (27)" else "新约 (27)")
+                    TopScopeTab.ALL to (if (isTraditional) "全部聖經" else "全部圣经"),
+                    TopScopeTab.OT to (if (isTraditional) "舊約 (39)" else "旧约 (39)"),
+                    TopScopeTab.NT to (if (isTraditional) "新約 (27)" else "新约 (27)")
                 ),
-                selected = activeTestament,
-                onSelect = { activeTestament = it }
+                selected = selectedTopTab,
+                onSelect = { tab ->
+                    when (tab) {
+                        TopScopeTab.ALL -> {
+                            browsingTestament = null
+                            onSelectScope(SearchScope.All)
+                        }
+                        TopScopeTab.OT -> {
+                            browsingTestament = Testament.OT
+                            onSelectScope(SearchScope.ByTestament(Testament.OT))
+                        }
+                        TopScopeTab.NT -> {
+                            browsingTestament = Testament.NT
+                            onSelectScope(SearchScope.ByTestament(Testament.NT))
+                        }
+                    }
+                }
             )
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(12.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                groupedDivisions.forEachIndexed { divIdx, (division, divBooks) ->
-                    Text(
-                        text = division.label(isTraditional),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(
-                            start = 2.dp,
-                            top = if (divIdx == 0) 2.dp else 8.dp
-                        )
-                    )
-                    val rows = remember(divBooks) { divBooks.chunked(3) }
-                    rows.forEach { rowBooks ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            rowBooks.forEach { book ->
-                                val isSelectedBook = currentScope == SearchScope.ByBook(book.id)
-                                val isInSelectedDivision = currentScope is SearchScope.ByDivision &&
-                                    book.id in currentScope.division.bookIds
-                                val containerColor = when {
-                                    isSelectedBook -> MaterialTheme.colorScheme.primary
-                                    isInSelectedDivision -> MaterialTheme.colorScheme.primaryContainer
-                                    else -> MaterialTheme.colorScheme.surfaceContainerLow
-                                }
-                                val contentColor = when {
-                                    isSelectedBook -> MaterialTheme.colorScheme.onPrimary
-                                    isInSelectedDivision -> MaterialTheme.colorScheme.onPrimaryContainer
-                                    else -> MaterialTheme.colorScheme.onSurface
-                                }
-                                val corner by animateDpAsState(
-                                    targetValue = if (isSelectedBook) 22.dp else 14.dp,
-                                    animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                                    label = "book_scope_corner"
-                                )
-                                Surface(
-                                    onClick = { onSelectScope(SearchScope.ByBook(book.id)) },
-                                    shape = RoundedCornerShape(corner),
-                                    color = containerColor,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(44.dp)
+            val scopeOverscroll = rememberOverscrollEffect()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .preventSheetDismissUntilTopGesture(scopeOverscroll)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState, overscrollEffect = scopeOverscroll)
+                        .navigationBarsPadding()
+                        .padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    groupedDivisions.forEachIndexed { divIdx, (division, divBooks) ->
+                        val isDivisionSelected = currentScope == SearchScope.ByDivision(division)
+                        if (divBooks.size > 1) {
+                            val divCorner by animateDpAsState(
+                                targetValue = if (isDivisionSelected) 18.dp else 10.dp,
+                                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                                label = "div_header_corner"
+                            )
+                            Surface(
+                                onClick = { onSelectScope(SearchScope.ByDivision(division)) },
+                                shape = RoundedCornerShape(divCorner),
+                                color = if (isDivisionSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                modifier = Modifier.padding(top = if (divIdx == 0) 2.dp else 8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 6.dp)
-                                    ) {
-                                        Text(
-                                            text = book.name(isTraditional),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = if (isSelectedBook || isInSelectedDivision) {
-                                                FontWeight.SemiBold
-                                            } else {
-                                                FontWeight.Normal
-                                            },
-                                            color = contentColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                    if (isDivisionSelected) {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(14.dp)
                                         )
                                     }
+                                    Text(
+                                        text = division.label(isTraditional),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isDivisionSelected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    )
                                 }
                             }
-                            repeat(3 - rowBooks.size) {
-                                Spacer(Modifier.weight(1f))
+                        } else {
+                            Text(
+                                text = division.label(isTraditional),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(
+                                    start = 4.dp,
+                                    top = if (divIdx == 0) 2.dp else 8.dp
+                                )
+                            )
+                        }
+
+                        val rows = remember(divBooks) { divBooks.chunked(3) }
+                        rows.forEach { rowBooks ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowBooks.forEach { book ->
+                                    val isSelectedBook = currentScope == SearchScope.ByBook(book.id)
+                                    val isInSelectedDivision = currentScope is SearchScope.ByDivision &&
+                                        book.id in currentScope.division.bookIds
+                                    val containerColor = when {
+                                        isSelectedBook -> MaterialTheme.colorScheme.primary
+                                        isInSelectedDivision -> MaterialTheme.colorScheme.primaryContainer
+                                        else -> MaterialTheme.colorScheme.surfaceContainerLow
+                                    }
+                                    val contentColor = when {
+                                        isSelectedBook -> MaterialTheme.colorScheme.onPrimary
+                                        isInSelectedDivision -> MaterialTheme.colorScheme.onPrimaryContainer
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
+                                    val corner by animateDpAsState(
+                                        targetValue = if (isSelectedBook) 22.dp else 14.dp,
+                                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                                        label = "book_scope_corner"
+                                    )
+                                    Surface(
+                                        onClick = { onSelectScope(SearchScope.ByBook(book.id)) },
+                                        shape = RoundedCornerShape(corner),
+                                        color = containerColor,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = book.name(isTraditional),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (isSelectedBook || isInSelectedDivision) {
+                                                    FontWeight.SemiBold
+                                                } else {
+                                                    FontWeight.Normal
+                                                },
+                                                color = contentColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                                repeat(3 - rowBooks.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }

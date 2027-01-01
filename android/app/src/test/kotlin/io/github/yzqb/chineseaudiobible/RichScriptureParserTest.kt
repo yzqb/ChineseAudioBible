@@ -1,6 +1,9 @@
 package io.github.yzqb.chineseaudiobible.ui.reader
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RichScriptureParserTest {
@@ -28,5 +31,37 @@ class RichScriptureParserTest {
         val segs = RichScriptureParser.parseSegments(rich)
         assertEquals(1, segs.size)
         assertEquals(rich, segs[0].text)
+    }
+
+    @Test
+    fun buildVerseWithInlineNumber_prefixesMergedLabelAndCountsPrefixLength() {
+        val body = AnnotatedString("约书亚说：「看哪，普天下主的约柜……」")
+        val (plain, plainPrefix) = RichScriptureParser.buildVerseWithInlineNumber(
+            verseLabel = "10-11",
+            body = body,
+            bodyFontSizeSp = 18f,
+            verseNumColor = Color.Gray,
+            isEmphasized = false,
+            hasBookmarkPrefix = false
+        )
+        assertEquals("10-11 约书亚说：「看哪，普天下主的约柜……」", plain.text)
+        assertEquals("10-11 ".length, plainPrefix)
+
+        val (bookmarked, bmPrefix) = RichScriptureParser.buildVerseWithInlineNumber(
+            verseLabel = "10-11",
+            body = body,
+            bodyFontSizeSp = 18f,
+            verseNumColor = Color.Gray,
+            isEmphasized = true,
+            hasBookmarkPrefix = true
+        )
+        assertEquals(plainPrefix + 1, bmPrefix)
+        assertTrue(
+            bookmarked.getStringAnnotations(
+                tag = "androidx.compose.foundation.text.inlineContent",
+                start = 0,
+                end = bmPrefix
+            ).any { it.item == RichScriptureParser.INLINE_BOOKMARK_ID }
+        )
     }
 }
